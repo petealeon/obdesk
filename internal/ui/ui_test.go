@@ -40,3 +40,51 @@ func TestMenuOmitsUnavailableInputActions(t *testing.T) {
 		t.Fatalf("menu does not expose devices as a submenu:\n%s", got)
 	}
 }
+
+func TestHUDIsCompact(t *testing.T) {
+	s := audio.State{
+		Devices: []audio.Device{
+			{Name: "0", Display: "Internal"},
+			{Name: "2", Display: "Dock", Selected: true, Physical: true},
+		},
+		OutputLevel: 0.5,
+		InputLevel:  0.9,
+	}
+
+	got := HUD(s)
+	if strings.Contains(got, "INPUT") {
+		t.Fatalf("HUD still shows input level:\n%s", got)
+	}
+	if !strings.Contains(got, "AUDIO  Dock  50%") {
+		t.Fatalf("HUD lost the audio line:\n%s", got)
+	}
+	if strings.Contains(got, "REC OFF") {
+		t.Fatalf("HUD still shows idle recording state:\n%s", got)
+	}
+	if count := strings.Count(strings.TrimSpace(got), "\n"); count != 0 {
+		t.Fatalf("HUD should be one line when idle, got %d newlines:\n%s", count, got)
+	}
+}
+
+func TestMenuExposesAllPhysicalDevices(t *testing.T) {
+	s := audio.State{
+		Controls: map[string]string{"output.level": "1.000"},
+		Devices: []audio.Device{
+			{Name: "0", Display: "Internal", Physical: true},
+			{Name: "1", Display: "USB audio interface", Physical: true},
+			{Name: "2", Display: "Dock", Selected: true, Physical: true},
+		},
+		OutputLevel: 1,
+	}
+
+	got := Menu(s)
+	for _, want := range []string{
+		"act:device:0",
+		"act:device:1",
+		"\t> Device 2 - Dock\tact:device:2",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("menu missing %q:\n%s", want, got)
+		}
+	}
+}

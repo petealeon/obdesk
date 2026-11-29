@@ -31,10 +31,9 @@ type HUD struct {
 func envWithDefaults() []string {
 	env := os.Environ()
 	defaults := []string{
-		"OBDESK_FONT=IBMPlexMono:pixelsize=14:antialias=true",
+		"OBDESK_FONT=IBMPlexMono:pixelsize=18:antialias=true",
 		"OBDESK_FG=#f4f4f4",
 		"OBDESK_BG=#161616",
-		"OBDESK_ACCENT=#b22222",
 	}
 	for _, kv := range defaults {
 		key := strings.SplitN(kv, "=", 2)[0]

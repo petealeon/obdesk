@@ -134,14 +134,14 @@ func Menu(s audio.State) string {
 	return strings.Join(out, "\n") + "\n"
 }
 
-// HUD returns a short frame. obhud treats a blank line as end-of-frame.
+// HUD returns a compact frame. obhud treats a blank line as end-of-frame.
 func HUD(s audio.State) string {
 	device := "unknown"
 	for _, d := range s.Devices {
 		if d.Selected {
-			device = d.Name
-			if d.Display != "" {
-				device += " " + d.Display
+			device = d.Display
+			if device == "" {
+				device = "Device " + d.Name
 			}
 		}
 	}
@@ -150,15 +150,12 @@ func HUD(s audio.State) string {
 	if !s.OutputMute {
 		status = fmt.Sprintf("%d%%", pct(s.OutputLevel))
 	}
-	rec := "REC OFF"
+	line := fmt.Sprintf("AUDIO  %s  %s", device, status)
 	if s.RecordEnabled {
-		rec = "REC ON"
+		line += "  REC ON"
 	}
+	lines := []string{line}
 
-	lines := []string{
-		fmt.Sprintf("AUDIO  %s  %s  %s", device, status, rec),
-		fmt.Sprintf("INPUT  %d%%", pct(s.InputLevel)),
-	}
 	if len(s.Apps) > 0 {
 		var apps []string
 		for i, app := range s.Apps {

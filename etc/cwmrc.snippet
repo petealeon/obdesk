@@ -11,9 +11,13 @@ command ob-audio "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 command ob-hud   "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 
 # Optional xmenu theme; add to ~/.Xresources and run xrdb -merge ~/.Xresources.
-xmenu*font: IBMPlexMono:pixelsize=14:antialias=true
+# Matches the red/black/white look of cwm's menu colours.
+xmenu*font: IBMPlexMono:pixelsize=20:antialias=true
+xmenu*height: 28
+xmenu*borderWidth: 1
 xmenu*background: #161616
 xmenu*foreground: #f4f4f4
-xmenu*selBackground: #b22222
-xmenu*selForeground: #f4f4f4
-xmenu*border: #262626
+xmenu*selbackground: #b22222
+xmenu*selforeground: #f4f4f4
+xmenu*separator: #262626
+xmenu*border: #b22222

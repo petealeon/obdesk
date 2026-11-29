@@ -26,7 +26,6 @@ static Visual *visual;
 static Colormap cmap;
 static XftFont *font;
 static XftColor fg;
-static XftColor accent;
 static unsigned long bgpixel;
 static int screen;
 static int lineh = 20;
@@ -57,7 +56,6 @@ init_x(void)
 	XSetWindowAttributes wa;
 	const char *fontname;
 	const char *fgname;
-	const char *accentname;
 	const char *bgname;
 	XftColor bgcolor;
 
@@ -72,9 +70,8 @@ init_x(void)
 	visual = DefaultVisual(dpy, screen);
 	cmap = DefaultColormap(dpy, screen);
 
-	fontname = env_or("OBDESK_FONT", "monospace:pixelsize=14:antialias=true");
+	fontname = env_or("OBDESK_FONT", "IBMPlexMono:pixelsize=18:antialias=true");
 	fgname = env_or("OBDESK_FG", "#f4f4f4");
-	accentname = env_or("OBDESK_ACCENT", "#b22222");
 	bgname = env_or("OBDESK_BG", "#161616");
 
 	font = XftFontOpenName(dpy, screen, fontname);
@@ -83,23 +80,21 @@ init_x(void)
 		exit(1);
 	}
 	if (!XftColorAllocName(dpy, visual, cmap, fgname, &fg) ||
-	    !XftColorAllocName(dpy, visual, cmap, accentname, &accent) ||
 	    !XftColorAllocName(dpy, visual, cmap, bgname, &bgcolor)) {
 		fprintf(stderr, "obhud: cannot allocate colors\n");
 		exit(1);
 	}
 	bgpixel = bgcolor.pixel;
-	lineh = font->height + 6;
+	lineh = font->height + 4;
 
 	memset(&wa, 0, sizeof(wa));
 	wa.override_redirect = True;
 	wa.background_pixel = bgpixel;
-	wa.border_pixel = accent.pixel;
 	wa.event_mask = ExposureMask | StructureNotifyMask;
 
 	win = XCreateWindow(dpy, RootWindow(dpy, screen),
-	    0, 0, winw, winh, 1, DefaultDepth(dpy, screen), InputOutput,
-	    visual, CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWEventMask,
+	    0, 0, winw, winh, 0, DefaultDepth(dpy, screen), InputOutput,
+	    visual, CWOverrideRedirect | CWBackPixel | CWEventMask,
 	    &wa);
 	XStoreName(dpy, win, "obdesk audio");
 	place();
@@ -111,19 +106,17 @@ place(void)
 	XWindowAttributes rootattr;
 	const char *pos;
 	int x;
-	int y = 24;
-	int margin = 24;
 
 	XGetWindowAttributes(dpy, RootWindow(dpy, screen), &rootattr);
 	pos = getenv("OBDESK_HUD_POS");
 	if (pos != NULL && strcmp(pos, "top-left") == 0)
-		x = margin;
+		x = 0;
 	else
-		x = rootattr.width - winw - margin;
-	if (x < margin)
-		x = margin;
+		x = rootattr.width - winw;
+	if (x < 0)
+		x = 0;
 
-	XMoveWindow(dpy, win, x, y);
+	XMoveWindow(dpy, win, x, 0);
 	XRaiseWindow(dpy, win);
 }
 
@@ -141,18 +134,19 @@ draw(void)
 {
 	XftDraw *draw;
 	int i;
-	int width = 160;
+	const int pad = 8;
+	int width = 1;
 	int height;
 
 	if (nshown == 0)
 		return;
 
 	for (i = 0; i < nshown; i++) {
-		int w = text_width(shown[i]) + 28;
+		int w = text_width(shown[i]) + 2 * pad;
 		if (w > width)
 			width = w;
 	}
-	height = 14 + nshown * lineh;
+	height = 2 * pad + nshown * lineh;
 	if (winw != width || winh != height) {
 		winw = width;
 		winh = height;
@@ -165,8 +159,8 @@ draw(void)
 	if (draw == NULL)
 		return;
 	for (i = 0; i < nshown; i++) {
-		XftDrawString8(draw, i == 0 ? &accent : &fg, font,
-		    14, 12 + i * lineh,
+		XftDrawString8(draw, &fg, font, pad,
+		    pad + font->ascent + i * lineh,
 		    (const XftChar8 *)shown[i], (int)strlen(shown[i]));
 	}
 	XftDrawDestroy(draw);

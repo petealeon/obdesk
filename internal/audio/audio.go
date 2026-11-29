@@ -21,11 +21,12 @@ import (
 	"time"
 )
 
-// Device is one sndiod output device (server.device selector entry).
+// Device is one physical audio device exposed as /dev/audioN.
 type Device struct {
 	Name     string `json:"name"`
 	Display  string `json:"display"`
 	Selected bool   `json:"selected"`
+	Physical bool   `json:"physical"`
 }
 
 // App is one per-application playback volume exposed by sndiod.
@@ -60,9 +61,13 @@ type Provider struct {
 }
 
 var (
-	appControlRE  = regexp.MustCompile(`^app/([A-Za-z0-9]+)\.level$`)
-	safeValueRE   = regexp.MustCompile(`^[A-Za-z0-9_.:+\-!]+$`)
-	safeControlRE = regexp.MustCompile(`^[A-Za-z0-9_./\[\]-]+$`)
+	appControlRE   = regexp.MustCompile(`^app/([A-Za-z0-9]+)\.level$`)
+	safeValueRE    = regexp.MustCompile(`^[A-Za-z0-9_.:+\-!]+$`)
+	safeControlRE  = regexp.MustCompile(`^[A-Za-z0-9_./\[\]-]+$`)
+	rsndRE         = regexp.MustCompile(`rsnd/([0-9]+)`)
+	audioAtRE      = regexp.MustCompile(`^audio([0-9]+) at ([A-Za-z0-9]+)`)
+	uaudioDescRE   = regexp.MustCompile(`^(uaudio[0-9]+) at .*"([^"]+)"`)
+	deviceNumberRE = regexp.MustCompile(`^[0-9]+$`)
 )
 
 // New returns a provider with an empty state.
@@ -144,6 +149,170 @@ func parseBool(s string) bool {
 	return err == nil && v != 0
 }
 
+func audioNumber(base string) string {
+	if !strings.HasPrefix(base, "audio") {
+		return ""
+	}
+	n := strings.TrimPrefix(base, "audio")
+	if n == "" {
+		return ""
+	}
+	for _, r := range n {
+		if r < '0' || r > '9' {
+			return ""
+		}
+	}
+	return n
+}
+
+func sndiodDevice(flags string) string {
+	if m := rsndRE.FindStringSubmatch(flags); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func numericLess(a, b string) bool {
+	ai, aerr := strconv.Atoi(a)
+	bi, berr := strconv.Atoi(b)
+	if aerr == nil && berr == nil {
+		return ai < bi
+	}
+	return a < b
+}
+
+// friendlyDisplay keeps the menu short while still using the kernel device
+// number for switching. dmesg descriptions are the authoritative source.
+func friendlyDisplay(parent, description string) string {
+	lower := strings.ToLower(description)
+	switch {
+	case strings.Contains(lower, "thinkpad dock"):
+		return "Dock"
+	case strings.Contains(lower, "komplete audio"):
+		return "USB audio interface"
+	case strings.Contains(lower, "usb audio"):
+		return "USB audio"
+	}
+	lowerParent := strings.ToLower(parent)
+	if strings.HasPrefix(lowerParent, "azalia") || strings.HasPrefix(lowerParent, "hda") {
+		return "Internal"
+	}
+	if description != "" {
+		return description
+	}
+	return parent
+}
+
+// physicalDevices lists attached /dev/audioN devices. When dmesg is readable
+// it is used to drop stale device nodes and to supply human-friendly labels.
+func physicalDevices(selected, dmesg string, paths []string) []Device {
+	present := map[string]bool{}
+	for _, path := range paths {
+		if n := audioNumber(filepath.Base(path)); n != "" {
+			present[n] = true
+		}
+	}
+
+	descriptions := map[string]string{}
+	parents := map[string]string{}
+	for _, line := range strings.Split(dmesg, "\n") {
+		line = strings.TrimSpace(line)
+		if m := uaudioDescRE.FindStringSubmatch(line); m != nil {
+			descriptions[m[1]] = m[2]
+		}
+	}
+	for _, line := range strings.Split(dmesg, "\n") {
+		line = strings.TrimSpace(line)
+		if m := audioAtRE.FindStringSubmatch(line); m != nil {
+			parents[m[1]] = m[2]
+		}
+	}
+
+	numbers := make([]string, 0, len(present))
+	if len(parents) > 0 {
+		for n := range parents {
+			if present[n] {
+				numbers = append(numbers, n)
+			}
+		}
+	} else {
+		for n := range present {
+			numbers = append(numbers, n)
+		}
+	}
+	sort.Slice(numbers, func(i, j int) bool { return numericLess(numbers[i], numbers[j]) })
+
+	devices := make([]Device, 0, len(numbers))
+	for _, n := range numbers {
+		parent := parents[n]
+		display := friendlyDisplay(parent, descriptions[parent])
+		if display == "" {
+			display = "audio" + n
+		}
+		devices = append(devices, Device{
+			Name:     n,
+			Display:  display,
+			Selected: n == selected,
+			Physical: true,
+		})
+	}
+	return devices
+}
+
+// switchSteps returns the commands needed to select a physical device.
+// OBDESK_SWITCH_AUDIO can point at a non-interactive script; otherwise obdesk
+// calls rcctl directly through doas -n so a missing rule fails instead of
+// hanging on a password prompt.
+func switchSteps(n string) ([][]string, error) {
+	if !deviceNumberRE.MatchString(n) {
+		return nil, fmt.Errorf("invalid device number %q", n)
+	}
+	if path := os.Getenv("OBDESK_SWITCH_AUDIO"); path != "" {
+		return [][]string{{path, n}}, nil
+	}
+	return [][]string{
+		{"doas", "-n", "/usr/sbin/rcctl", "set", "sndiod", "flags", "-f rsnd/" + n},
+		{"doas", "-n", "/usr/sbin/rcctl", "restart", "sndiod"},
+	}, nil
+}
+
+// SetPhysicalDevice restarts sndiod on /dev/audioN and refreshes the snapshot.
+func (p *Provider) SetPhysicalDevice(name string) error {
+	if !deviceNumberRE.MatchString(name) {
+		return fmt.Errorf("invalid device %q", name)
+	}
+	found := false
+	for _, d := range p.State().Devices {
+		if d.Name == name && d.Physical {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("unknown device %q", name)
+	}
+
+	steps, err := switchSteps(name)
+	if err != nil {
+		return err
+	}
+	for _, args := range steps {
+		if _, err := run(args...); err != nil {
+			return err
+		}
+	}
+
+	// sndiod may need a moment after rcctl restart before sndioctl answers.
+	for i := 0; i < 10; i++ {
+		err = p.Refresh()
+		if err == nil {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return err
+}
+
 // Refresh reads a fresh snapshot from sndioctl.
 func (p *Provider) Refresh() error {
 	raw, err := run("sndioctl")
@@ -151,7 +320,8 @@ func (p *Provider) Refresh() error {
 		p.setErr(err.Error())
 		return err
 	}
-	dump, dumpErr := run("sndioctl", "-d")
+	flags, _ := run("rcctl", "get", "sndiod", "flags")
+	dmesg, _ := run("dmesg")
 	rec, recErr := run("sysctl", "-n", "kern.audio.record")
 
 	previousSeen := map[string]time.Time{}
@@ -206,59 +376,8 @@ func (p *Provider) Refresh() error {
 		}
 	}
 
-	if dumpErr == nil {
-		for _, line := range strings.Split(dump, "\n") {
-			const marker = ":server.device="
-			i := strings.Index(line, marker)
-			if i < 0 {
-				continue
-			}
-			rest := strings.TrimSpace(line[i+len(marker):])
-			name := leading(rest)
-			if name == "" {
-				continue
-			}
-			display := ""
-			if j := strings.Index(rest, "("); j >= 0 && strings.HasSuffix(rest, ")") {
-				display = rest[j+1 : len(rest)-1]
-			}
-			s.Devices = append(s.Devices, Device{Name: name, Display: display})
-		}
-	}
-
-	selected := leading(s.Controls["server.device"])
-	for i := range s.Devices {
-		if s.Devices[i].Name == selected {
-			s.Devices[i].Selected = true
-		}
-	}
-	if len(s.Devices) == 0 {
-		// sndiod only exposes server.device while a client is attached.
-		// Fall back to the raw audio devices so the menu stays useful.
-		if matches, err := filepath.Glob("/dev/audio[0-9]*"); err == nil {
-			for _, path := range matches {
-				base := strings.TrimPrefix(filepath.Base(path), "audio")
-				digits := ""
-				for _, r := range base {
-					if r < '0' || r > '9' {
-						break
-					}
-					digits += string(r)
-				}
-				if digits != "" {
-					s.Devices = append(s.Devices, Device{Name: digits})
-				}
-			}
-		}
-	}
-	if len(s.Devices) == 0 && selected != "" {
-		s.Devices = append(s.Devices, Device{Name: selected, Selected: true})
-	}
-	if len(s.Devices) > 0 {
-		if _, ok := s.Controls["server.device"]; !ok {
-			s.Controls["server.device"] = selected
-		}
-	}
+	paths, _ := filepath.Glob("/dev/audio[0-9]*")
+	s.Devices = physicalDevices(sndiodDevice(flags), dmesg, paths)
 
 	sort.Slice(s.Apps, func(i, j int) bool {
 		if s.Apps[i].Level == s.Apps[j].Level {
@@ -398,16 +517,7 @@ func (p *Provider) Apply(action string) error {
 		if len(parts) != 2 {
 			return fmt.Errorf("invalid device action %q", action)
 		}
-		found := false
-		for _, d := range p.State().Devices {
-			if d.Name == parts[1] {
-				found = true
-			}
-		}
-		if !found {
-			return fmt.Errorf("unknown device %q", parts[1])
-		}
-		control, value = "server.device", parts[1]
+		return p.SetPhysicalDevice(parts[1])
 	case "vol":
 		if len(parts) != 2 {
 			return fmt.Errorf("invalid volume action %q", action)

@@ -11,7 +11,8 @@ import (
 func clean(s string) string {
 	s = strings.ReplaceAll(s, "\t", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	return strings.TrimSpace(s)
+	// Keep leading spaces: they are the visual markers in xmenu labels.
+	return strings.TrimRight(s, " \r\n")
 }
 
 func pct(v float64) int {
@@ -32,66 +33,103 @@ func line(label, action string) string {
 	return clean(label) + "\t" + action
 }
 
+func target(s audio.State) string {
+	if s.VolumeTarget == "" {
+		return audio.MasterTarget
+	}
+	return s.VolumeTarget
+}
+
+func selectedDevice(s audio.State) (audio.Device, bool) {
+	for _, d := range s.Devices {
+		if d.Selected {
+			return d, true
+		}
+	}
+	return audio.Device{}, false
+}
+
 // Menu returns an xmenu specification for the current audio state.
+//
+// The physical devices come first on purpose: xmenu binds 1-9 to the nth item,
+// so the first entries are the device switches. Each label also starts with
+// its 1-based xmenu number and its sndiod index in brackets, which makes
+// type-to-select with 0, 1, 2 or n land on the expected device entry.
 func Menu(s audio.State) string {
 	var out []string
 
-	device := "unknown"
-	for _, d := range s.Devices {
-		if d.Selected {
-			device = d.Name
-			if d.Display != "" {
-				device += " (" + d.Display + ")"
-			}
+	for i, d := range s.Devices {
+		label := fmt.Sprintf("%d[%s] %s", i+1, d.Name, d.Display)
+		if i == 0 {
+			label = "AUDIO  " + label
 		}
+		if d.Selected {
+			label += "  *current"
+		}
+		out = append(out, line(label, "act:device:"+d.Name))
 	}
-
-	status := fmt.Sprintf("Audio  %s  %d%%", device, pct(s.OutputLevel))
-	if s.OutputMute {
-		status += "  MUTED"
+	if len(s.Devices) == 0 {
+		out = append(out, line("AUDIO  no output devices discovered", "act:none"))
 	}
-	out = append(out, line(status, "act:none"))
-
+	if len(s.Devices) > 0 {
+		out = append(out, line("n      next output device", "act:device:next"))
+	}
+	if len(s.Devices) < 2 {
+		out = append(out, line("run tools/setup-sndiod.sh once", "act:none"))
+	}
 	if s.Err != "" {
 		out = append(out, line("Error: "+s.Err, "act:none"))
 	}
 
-	out = append(out, "")
-
-	out = append(out, line("Output device", "act:none"))
-	if len(s.Devices) == 0 {
-		out = append(out, "\t"+line("none discovered", "act:none"))
-	}
-	for _, d := range s.Devices {
-		marker := "  "
-		if d.Selected {
-			marker = "> "
+	current, ok := selectedDevice(s)
+	currentName := "unknown"
+	if ok {
+		currentName = current.Display
+		if currentName == "" {
+			currentName = "Device " + current.Name
 		}
-		label := marker + "Device " + d.Name
-		if d.Display != "" {
-			label += " - " + d.Display
-		}
-		out = append(out, "\t"+line(label, "act:device:"+d.Name))
 	}
-	if len(s.Devices) < 2 {
-		out = append(out, "\t"+line("run tools/setup-sndiod.sh once", "act:none"))
-	}
-
-	out = append(out, "")
-	out = append(out, line("Master volume", ""))
-	out = append(out, line("  -5%", "act:vol:-0.05"))
-	out = append(out, line("  +5%", "act:vol:+0.05"))
-	for _, v := range []int{0, 25, 50, 75, 100} {
-		out = append(out, line(fmt.Sprintf("  Set %d%%", v), fmt.Sprintf("act:volset:%.2f", float64(v)/100)))
-	}
-	muteLabel := "  Mute"
+	status := fmt.Sprintf("%d%%", pct(s.OutputLevel))
 	if s.OutputMute {
-		muteLabel = "  Unmute"
+		status = "MUTED"
+	}
+
+	out = append(out, "")
+	out = append(out, line(fmt.Sprintf("Output Device  %s  %s", currentName, status), "act:none"))
+
+	marker := "  "
+	if target(s) == audio.MasterTarget {
+		marker = "> "
+	}
+	out = append(out, line(marker+"Master  "+status, "act:target:master"))
+	out = append(out, line("    -", "act:vol:-0.05"))
+	out = append(out, line("    +", "act:vol:+0.05"))
+	for _, v := range []int{25, 50, 75, 100} {
+		out = append(out, line(fmt.Sprintf("    %d%%", v), fmt.Sprintf("act:volset:%.2f", float64(v)/100)))
+	}
+	muteLabel := "    Mute"
+	if s.OutputMute {
+		muteLabel = "    Unmute"
 	}
 	out = append(out, line(muteLabel, "act:mute"))
 
 	out = append(out, "")
-	out = append(out, line("Input", ""))
+	out = append(out, line(fmt.Sprintf("Applications (%d)  <- volume keys follow marked target", len(s.Apps)), "act:none"))
+	if len(s.Apps) == 0 {
+		out = append(out, line("  none seen yet", "act:none"))
+	}
+	for _, app := range s.Apps {
+		appMarker := "  "
+		if target(s) == app.Name {
+			appMarker = "> "
+		}
+		out = append(out, line(appMarker+fmt.Sprintf("%s  %d%%", app.Name, pct(app.Level)), "act:target:app:"+app.Name))
+		out = append(out, "\t"+line("-5%", "act:app:"+app.Name+":-0.05"))
+		out = append(out, "\t"+line("+5%", "act:app:"+app.Name+":+0.05"))
+	}
+
+	out = append(out, "")
+	out = append(out, line("Input", "act:none"))
 	if _, ok := s.Controls["input.level"]; ok {
 		out = append(out, line(fmt.Sprintf("  Level %d%%", pct(s.InputLevel)), "act:none"))
 		out = append(out, line("  -5%", "act:input:-0.05"))
@@ -115,62 +153,61 @@ func Menu(s audio.State) string {
 	out = append(out, line("  Recording "+rec, "act:none"))
 
 	out = append(out, "")
-	out = append(out, line(fmt.Sprintf("Applications (%d)", len(s.Apps)), ""))
-	if len(s.Apps) == 0 {
-		out = append(out, line("  none seen yet", "act:none"))
-	}
-	for _, app := range s.Apps {
-		out = append(out, line(fmt.Sprintf("  %s %d%%", app.Name, pct(app.Level)), ""))
-		out = append(out, "\t"+line("    -5%", "act:app:"+app.Name+":-0.05"))
-		out = append(out, "\t"+line("    +5%", "act:app:"+app.Name+":+0.05"))
-	}
-
-	out = append(out, "")
-	out = append(out, line("Details", ""))
+	out = append(out, line("Details >", "act:none"))
 	for _, raw := range s.Raw {
-		out = append(out, "\t"+line("  "+raw, "act:none"))
+		out = append(out, "\t"+line(raw, "act:none"))
 	}
 	if len(s.Raw) == 0 {
-		out = append(out, "\t"+line("  no controls", "act:none"))
+		out = append(out, "\t"+line("no controls", "act:none"))
 	}
 
 	return strings.Join(out, "\n") + "\n"
 }
 
-// HUD returns a compact frame. obhud treats a blank line as end-of-frame.
+// HUD returns exactly one compact frame line. obhud treats a blank line as
+// end-of-frame, so the extra blank line is part of the protocol, not a second
+// visible line.
 func HUD(s audio.State) string {
-	device := "unknown"
-	for _, d := range s.Devices {
-		if d.Selected {
-			device = d.Display
-			if device == "" {
-				device = "Device " + d.Name
-			}
+	deviceName := "unknown"
+	if d, ok := selectedDevice(s); ok {
+		deviceName = d.Display
+		if deviceName == "" {
+			deviceName = "Device " + d.Name
 		}
 	}
 
-	status := "MUTED"
-	if !s.OutputMute {
-		status = fmt.Sprintf("%d%%", pct(s.OutputLevel))
+	status := fmt.Sprintf("%d%%", pct(s.OutputLevel))
+	if s.OutputMute {
+		status = "MUTED"
 	}
-	line := fmt.Sprintf("AUDIO  %s  %s", device, status)
-	if s.RecordEnabled {
-		line += "  REC ON"
-	}
-	lines := []string{line}
+	text := fmt.Sprintf("Audio %s %s", deviceName, status)
 
-	if len(s.Apps) > 0 {
-		var apps []string
-		for i, app := range s.Apps {
-			if i >= 4 {
+	chosen := ""
+	if target(s) != audio.MasterTarget {
+		for _, app := range s.Apps {
+			if app.Name == target(s) {
+				chosen = app.Name
 				break
 			}
-			apps = append(apps, fmt.Sprintf("%s %d%%", app.Name, pct(app.Level)))
 		}
-		lines = append(lines, "APPS   "+strings.Join(apps, "  "))
+	}
+	if chosen == "" && len(s.Apps) > 0 {
+		chosen = s.Apps[0].Name
+	}
+	if chosen != "" {
+		marker := ""
+		if target(s) == chosen {
+			marker = "< "
+		}
+		for _, app := range s.Apps {
+			if app.Name == chosen {
+				text += " " + marker + fmt.Sprintf("%s %d%%", app.Name, pct(app.Level))
+				break
+			}
+		}
 	}
 	if s.Err != "" {
-		lines = append(lines, "ERROR  "+s.Err)
+		text += " ERROR " + s.Err
 	}
-	return strings.Join(lines, "\n") + "\n\n"
+	return clean(text) + "\n\n"
 }

@@ -21,6 +21,8 @@ func TestMenuOmitsUnavailableInputActions(t *testing.T) {
 			"output.mute=0",
 			"server.device=0(Dock)",
 		},
+		VolumeTarget: audio.MasterTarget,
+		OutputLevel:  1,
 	}
 
 	got := Menu(s)
@@ -36,41 +38,56 @@ func TestMenuOmitsUnavailableInputActions(t *testing.T) {
 	if !strings.Contains(got, "act:volset:0.50") {
 		t.Fatalf("menu lost master volume actions:\n%s", got)
 	}
-	if !strings.Contains(got, "\t> Device 0 - Dock\tact:device:0") {
-		t.Fatalf("menu does not expose devices as a submenu:\n%s", got)
+	if !strings.Contains(got, "AUDIO  1[0] Dock  *current\tact:device:0") {
+		t.Fatalf("menu does not expose device 0 as a top-level switch:\n%s", got)
 	}
 }
 
-func TestHUDIsCompact(t *testing.T) {
+func TestHUDIsOneLineWithSelectedApp(t *testing.T) {
 	s := audio.State{
 		Devices: []audio.Device{
 			{Name: "0", Display: "Internal"},
 			{Name: "2", Display: "ThinkPad Dock U", Selected: true, Physical: true},
 		},
-		OutputLevel: 0.5,
-		InputLevel:  0.9,
+		OutputLevel:  1,
+		InputLevel:   0.9,
+		Apps:         []audio.App{{Name: "Firefox", Level: 0.5}},
+		VolumeTarget: "Firefox",
 	}
 
 	got := HUD(s)
+	want := "Audio ThinkPad Dock U 100% < Firefox 50%\n\n"
+	if got != want {
+		t.Fatalf("HUD = %q, want %q", got, want)
+	}
 	if strings.Contains(got, "INPUT") {
 		t.Fatalf("HUD still shows input level:\n%s", got)
 	}
-	if !strings.Contains(got, "AUDIO  ThinkPad Dock U  50%") {
-		t.Fatalf("HUD lost the audio line:\n%s", got)
+}
+
+func TestHUDDoesNotMarkUnselectedApp(t *testing.T) {
+	s := audio.State{
+		Devices:      []audio.Device{{Name: "2", Display: "ThinkPad Dock U", Selected: true}},
+		OutputLevel:  0.5,
+		Apps:         []audio.App{{Name: "Firefox", Level: 0.5}},
+		VolumeTarget: audio.MasterTarget,
 	}
-	if strings.Contains(got, "REC OFF") {
-		t.Fatalf("HUD still shows idle recording state:\n%s", got)
+
+	got := HUD(s)
+	if !strings.Contains(got, "Audio ThinkPad Dock U 50% Firefox 50%") {
+		t.Fatalf("HUD lost the inline app line:\n%s", got)
 	}
-	if count := strings.Count(strings.TrimSpace(got), "\n"); count != 0 {
-		t.Fatalf("HUD should be one line when idle, got %d newlines:\n%s", count, got)
+	if strings.Contains(got, "<") {
+		t.Fatalf("HUD marked an app as the volume target:\n%s", got)
 	}
 }
 
 func TestMenuSuggestsOneTimeSetupWithOneDevice(t *testing.T) {
 	s := audio.State{
-		Controls:    map[string]string{"output.level": "1.000"},
-		Devices:     []audio.Device{{Name: "0", Display: "Internal", Selected: true, Physical: true}},
-		OutputLevel: 1,
+		Controls:     map[string]string{"output.level": "1.000"},
+		Devices:      []audio.Device{{Name: "0", Display: "Internal", Selected: true, Physical: true}},
+		OutputLevel:  1,
+		VolumeTarget: audio.MasterTarget,
 	}
 
 	got := Menu(s)
@@ -87,17 +104,40 @@ func TestMenuExposesAllPhysicalDevices(t *testing.T) {
 			{Name: "1", Display: "Native Instruments Komplete Audio 1", Physical: true},
 			{Name: "2", Display: "ThinkPad Dock U", Selected: true, Physical: true},
 		},
-		OutputLevel: 1,
+		OutputLevel:  1,
+		VolumeTarget: audio.MasterTarget,
 	}
 
 	got := Menu(s)
 	for _, want := range []string{
-		"act:device:0",
-		"act:device:1",
-		"\t> Device 2 - ThinkPad Dock U\tact:device:2",
+		"AUDIO  1[0] Realtek ALC257\tact:device:0",
+		"2[1] Native Instruments Komplete Audio 1\tact:device:1",
+		"3[2] ThinkPad Dock U  *current\tact:device:2",
+		"n      next output device\tact:device:next",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("menu missing %q:\n%s", want, got)
 		}
+	}
+}
+
+func TestMenuMarksVolumeTarget(t *testing.T) {
+	s := audio.State{
+		Controls: map[string]string{
+			"output.level":      "1.000",
+			"app/Firefox.level": "0.500",
+		},
+		Devices:      []audio.Device{{Name: "0", Display: "Internal", Selected: true}},
+		Apps:         []audio.App{{Name: "Firefox", Level: 0.5}},
+		OutputLevel:  1,
+		VolumeTarget: "Firefox",
+	}
+
+	got := Menu(s)
+	if !strings.Contains(got, "  Master  100%\tact:target:master") {
+		t.Fatalf("menu does not expose the master target:\n%s", got)
+	}
+	if !strings.Contains(got, "> Firefox  50%\tact:target:app:Firefox") {
+		t.Fatalf("menu does not mark the selected app target:\n%s", got)
 	}
 }

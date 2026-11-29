@@ -6,9 +6,22 @@
 bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 
+# One-key physical device switching. Digits switch directly; d cycles.
+bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
+bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
+bind-key 4-0   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
+bind-key 4-1   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 1"
+bind-key 4-2   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
+
+# Volume keys follow the target marked in the audio overlay.
+bind-key XF86AudioRaiseVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh volup"
+bind-key XF86AudioLowerVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh voldown"
+bind-key XF86AudioMute        "/absolute/path/to/obdesk/tools/obdesk-key.sh mute"
+
 # Optional application-menu entries:
 command ob-audio "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 command ob-hud   "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
+command ob-dev   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
 
 # Optional xmenu theme lives in etc/Xresources.snippet:
 #   xrdb -merge /absolute/path/to/obdesk/etc/Xresources.snippet

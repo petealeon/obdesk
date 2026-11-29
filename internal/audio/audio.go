@@ -21,6 +21,9 @@ import (
 	"time"
 )
 
+// MasterTarget is the VolumeTarget name for sndiod's output.level control.
+const MasterTarget = "Master"
+
 // Device is one physical audio device exposed as /dev/audioN.
 type Device struct {
 	Name     string `json:"name"`
@@ -45,6 +48,7 @@ type State struct {
 	InputMute     bool              `json:"input_mute"`
 	Apps          []App             `json:"apps"`
 	RecordEnabled bool              `json:"record_enabled"`
+	VolumeTarget  string            `json:"volume_target"`
 	Controls      map[string]string `json:"controls"`
 	Raw           []string          `json:"raw"`
 	Err           string            `json:"error,omitempty"`
@@ -53,12 +57,14 @@ type State struct {
 
 // Provider owns the current audio state and the sndioctl monitor process.
 type Provider struct {
-	mu        sync.RWMutex
-	refreshMu sync.Mutex
-	state     State
-	onChange  func()
-	stop      chan struct{}
-	closeOnce sync.Once
+	mu          sync.RWMutex
+	refreshMu   sync.Mutex
+	state       State
+	onChange    func()
+	stop        chan struct{}
+	closeOnce   sync.Once
+	dmesg       string
+	dmesgLoaded bool
 }
 
 var (
@@ -286,12 +292,77 @@ func (p *Provider) SetPhysicalDevice(name string) error {
 	return p.Refresh()
 }
 
+// CycleDevice selects the next or previous physical device. It wraps around so
+// a single cwm binding can move through every output.
+func (p *Provider) CycleDevice(delta int) error {
+	s := p.State()
+	if len(s.Devices) == 0 {
+		return fmt.Errorf("no output devices discovered")
+	}
+	index := -1
+	for i, d := range s.Devices {
+		if d.Selected {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		index = 0
+	}
+	next := (index + delta) % len(s.Devices)
+	if next < 0 {
+		next += len(s.Devices)
+	}
+	return p.SetPhysicalDevice(s.Devices[next].Name)
+}
+
+// SetVolumeTarget chooses what the volume keys control: MasterTarget or one
+// of the application controls currently reported by sndiod.
+func (p *Provider) SetVolumeTarget(target string) error {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		target = MasterTarget
+	}
+	if target != MasterTarget {
+		found := false
+		for _, app := range p.State().Apps {
+			if app.Name == target {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("unknown volume target %q", target)
+		}
+	}
+
+	p.mu.Lock()
+	changed := p.state.VolumeTarget != target
+	p.state.VolumeTarget = target
+	p.mu.Unlock()
+
+	if changed {
+		p.notify()
+	}
+	return nil
+}
+
+// notify runs the change hook with a fresh snapshot.
+func (p *Provider) notify() {
+	p.mu.RLock()
+	hook := p.onChange
+	p.mu.RUnlock()
+	if hook != nil {
+		hook()
+	}
+}
+
 // stateChanged reports whether a refresh produced anything the HUD cares
 // about. Polling for hotplug must not keep the HUD permanently visible.
 func stateChanged(a, b State) bool {
 	if a.Err != b.Err || a.OutputLevel != b.OutputLevel || a.OutputMute != b.OutputMute ||
-		a.RecordEnabled != b.RecordEnabled || len(a.Devices) != len(b.Devices) ||
-		len(a.Apps) != len(b.Apps) {
+		a.VolumeTarget != b.VolumeTarget || a.RecordEnabled != b.RecordEnabled ||
+		len(a.Devices) != len(b.Devices) || len(a.Apps) != len(b.Apps) {
 		return true
 	}
 	for i := range a.Devices {
@@ -377,7 +448,16 @@ func (p *Provider) Refresh() error {
 	if len(s.Devices) == 0 {
 		// sndiod was not started with multiple -f devices yet. The nodes still
 		// give us a useful list, but switching needs tools/setup-sndiod.sh.
-		dmesg, _ := run("dmesg")
+		// dmesg does not change during a session, so read it once only.
+		p.mu.RLock()
+		dmesg, loaded := p.dmesg, p.dmesgLoaded
+		p.mu.RUnlock()
+		if !loaded {
+			dmesg, _ = run("dmesg")
+			p.mu.Lock()
+			p.dmesg, p.dmesgLoaded = dmesg, true
+			p.mu.Unlock()
+		}
 		paths, _ := filepath.Glob("/dev/audio[0-9]*")
 		s.Devices = physicalDevices("", dmesg, paths)
 	}
@@ -392,6 +472,23 @@ func (p *Provider) Refresh() error {
 		}
 		return s.Apps[i].Level > s.Apps[j].Level
 	})
+
+	s.VolumeTarget = before.VolumeTarget
+	if s.VolumeTarget == "" {
+		s.VolumeTarget = MasterTarget
+	}
+	if s.VolumeTarget != MasterTarget {
+		stillPresent := false
+		for _, app := range s.Apps {
+			if app.Name == s.VolumeTarget {
+				stillPresent = true
+				break
+			}
+		}
+		if !stillPresent {
+			s.VolumeTarget = MasterTarget
+		}
+	}
 
 	changed := stateChanged(before, s)
 	p.mu.Lock()
@@ -529,6 +626,17 @@ func (p *Provider) Apply(action string) error {
 	}
 
 	var control, value string
+	target := p.State().VolumeTarget
+	if target == "" {
+		target = MasterTarget
+	}
+	targetControl := func() string {
+		if target != MasterTarget {
+			return "app/" + target + ".level"
+		}
+		return "output.level"
+	}
+
 	switch parts[0] {
 	case "act":
 		parts = parts[1:]
@@ -540,17 +648,27 @@ func (p *Provider) Apply(action string) error {
 		if len(parts) != 2 {
 			return fmt.Errorf("invalid device action %q", action)
 		}
-		return p.SetPhysicalDevice(parts[1])
-	case "vol":
+		switch parts[1] {
+		case "next":
+			return p.CycleDevice(1)
+		case "prev":
+			return p.CycleDevice(-1)
+		default:
+			return p.SetPhysicalDevice(parts[1])
+		}
+	case "target":
+		if len(parts) == 2 && parts[1] == "master" {
+			return p.SetVolumeTarget(MasterTarget)
+		}
+		if len(parts) == 3 && parts[1] == "app" {
+			return p.SetVolumeTarget(parts[2])
+		}
+		return fmt.Errorf("invalid target action %q", action)
+	case "vol", "volset":
 		if len(parts) != 2 {
 			return fmt.Errorf("invalid volume action %q", action)
 		}
-		control, value = "output.level", parts[1]
-	case "volset":
-		if len(parts) != 2 {
-			return fmt.Errorf("invalid volume action %q", action)
-		}
-		control, value = "output.level", parts[1]
+		control, value = targetControl(), parts[1]
 	case "mute":
 		control, value = "output.mute", "!"
 	case "input":
@@ -563,6 +681,9 @@ func (p *Provider) Apply(action string) error {
 	case "app":
 		if len(parts) != 3 {
 			return fmt.Errorf("invalid app action %q", action)
+		}
+		if err := p.SetVolumeTarget(parts[1]); err != nil {
+			return err
 		}
 		control = "app/" + parts[1] + ".level"
 		value = parts[2]

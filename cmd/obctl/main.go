@@ -15,6 +15,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  obctl state")
 	fmt.Fprintln(os.Stderr, "  obctl audio")
 	fmt.Fprintln(os.Stderr, "  obctl hud")
+	fmt.Fprintln(os.Stderr, "  obctl volume up|down|mute  (aliases: volup, voldown, mute)")
+	fmt.Fprintln(os.Stderr, "  obctl device INDEX|next|prev (aliases: devnext, devprev)")
 	fmt.Fprintln(os.Stderr, "  obctl set CONTROL VALUE")
 	os.Exit(2)
 }
@@ -47,6 +49,26 @@ func main() {
 		req = ipc.Request{Cmd: "menu"}
 	case "hud":
 		req = ipc.Request{Cmd: "hud"}
+	case "volume":
+		if len(os.Args) != 4 {
+			usage()
+		}
+		req = ipc.Request{Cmd: "volume", Args: os.Args[3:4]}
+	case "volup":
+		req = ipc.Request{Cmd: "volume", Args: []string{"up"}}
+	case "voldown":
+		req = ipc.Request{Cmd: "volume", Args: []string{"down"}}
+	case "mute":
+		req = ipc.Request{Cmd: "volume", Args: []string{"mute"}}
+	case "device":
+		if len(os.Args) != 4 {
+			usage()
+		}
+		req = ipc.Request{Cmd: "device", Args: os.Args[3:4]}
+	case "devnext":
+		req = ipc.Request{Cmd: "device", Args: []string{"next"}}
+	case "devprev":
+		req = ipc.Request{Cmd: "device", Args: []string{"prev"}}
 	case "set":
 		if len(os.Args) != 4 {
 			usage()

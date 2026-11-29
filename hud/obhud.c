@@ -17,7 +17,8 @@
 #include <X11/Xutil.h>
 #include <X11/Xft/Xft.h>
 
-#define MAX_LINES 32
+/* The protocol is one line, but keep room for an inline error suffix. */
+#define MAX_LINES 2
 #define LINE_LEN 256
 
 static Display *dpy;
@@ -30,7 +31,7 @@ static unsigned long bgpixel;
 static int screen;
 static int lineh = 20;
 static int winw = 420;
-static int winh = 80;
+static int winh = 32;
 
 static char lines[MAX_LINES][LINE_LEN];
 static int nlines;

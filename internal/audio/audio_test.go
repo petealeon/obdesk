@@ -82,3 +82,26 @@ func TestSetPhysicalDeviceRejectsUnknown(t *testing.T) {
 		t.Fatal("SetPhysicalDevice accepted an unknown device")
 	}
 }
+
+func TestSetVolumeTarget(t *testing.T) {
+	p := New()
+	p.state.Apps = []App{{Name: "Firefox", Level: 0.5}}
+	p.state.VolumeTarget = MasterTarget
+
+	if err := p.SetVolumeTarget("Firefox"); err != nil {
+		t.Fatalf("SetVolumeTarget(Firefox): %v", err)
+	}
+	if got := p.State().VolumeTarget; got != "Firefox" {
+		t.Fatalf("VolumeTarget = %q, want Firefox", got)
+	}
+
+	if err := p.SetVolumeTarget("NoSuchApp"); err == nil {
+		t.Fatal("SetVolumeTarget accepted an unknown app")
+	}
+	if err := p.SetVolumeTarget(MasterTarget); err != nil {
+		t.Fatalf("SetVolumeTarget(Master): %v", err)
+	}
+	if got := p.State().VolumeTarget; got != MasterTarget {
+		t.Fatalf("VolumeTarget = %q, want Master", got)
+	}
+}

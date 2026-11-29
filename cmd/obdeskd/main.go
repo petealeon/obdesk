@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"syscall"
@@ -211,12 +212,59 @@ func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex) {
 		if err := p.Set(req.Args[0], req.Args[1]); err != nil {
 			resp = ipc.Response{Error: err.Error()}
 		}
+	case "volume":
+		if len(req.Args) != 1 {
+			resp = ipc.Response{Error: "usage: volume up|down|mute"}
+			break
+		}
+		var action string
+		switch req.Args[0] {
+		case "up":
+			action = "act:vol:+0.05"
+		case "down":
+			action = "act:vol:-0.05"
+		case "mute":
+			action = "act:mute"
+		default:
+			resp = ipc.Response{Error: "unknown volume action " + req.Args[0]}
+			break
+		}
+		if resp.OK {
+			resp.Action = action
+			if err := p.Apply(action); err != nil {
+				resp = ipc.Response{Error: err.Error()}
+			}
+		}
+	case "device":
+		if len(req.Args) != 1 {
+			resp = ipc.Response{Error: "usage: device INDEX|next|prev"}
+			break
+		}
+		var err error
+		switch req.Args[0] {
+		case "next":
+			resp.Action = "act:device:next"
+			err = p.CycleDevice(1)
+		case "prev":
+			resp.Action = "act:device:prev"
+			err = p.CycleDevice(-1)
+		default:
+			resp.Action = "act:device:" + req.Args[0]
+			err = p.SetPhysicalDevice(req.Args[0])
+		}
+		if err != nil {
+			resp = ipc.Response{Error: err.Error()}
+		}
 	case "hud":
 		if err := hud.Toggle(p); err != nil {
 			resp = ipc.Response{Error: err.Error()}
 		}
 	default:
 		resp = ipc.Response{Error: "unknown command " + req.Cmd}
+	}
+
+	if resp.OK && req.Cmd != "ping" && req.Cmd != "state" && req.Cmd != "hud" {
+		hud.Update(p.State())
 	}
 
 	writeResponse(conn, resp)
@@ -258,6 +306,11 @@ func serve(p *audio.Provider, hud *HUD) error {
 
 func main() {
 	log.SetFlags(0)
+
+	// obdeskd allocates little but wakes every two seconds. A lower GC target
+	// keeps the resident heap closer to the live state size without adding
+	// noticeable CPU work.
+	debug.SetGCPercent(25)
 
 	p := audio.New()
 	if err := p.Refresh(); err != nil {

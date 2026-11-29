@@ -80,7 +80,7 @@ Alternatively set `~/.config/audio-device` to `default` and unset `AUDIODEVICE` 
 
 ### Physical device switching
 
-Run `sh tools/setup-sndiod.sh` once. It sets `sndiod` flags to `-f rsnd/0 -f rsnd/1 -f rsnd/2 -f rsnd/3` and restarts it once. After that the device submenu lists every device sndiod exposes and switches with `sndioctl server.device=N`: no `doas` and no `sndiod` restart per switch, so running playback moves to the new output immediately.
+Run `sh tools/setup-sndiod.sh` once. It sets `sndiod` flags to `-f rsnd/0 -f rsnd/1 -f rsnd/2 -f rsnd/3` and restarts it once. After that the device submenu lists every device sndiod exposes, using the exact name reported in `server.device=(...)`, and switches with `sndioctl server.device=N`: no `doas` and no `sndiod` restart per switch, so running playback moves to the new output immediately.
 
 If the menu shows only one device, run the setup script. `obdeskd` polls every two seconds, so attached or removed devices appear without restarting the daemon.
 

@@ -17,15 +17,15 @@ audio2 at uaudio1
 const testDump = `007:output[0].level=0..255 (255)
 012:server.device=0(Realtek ALC257)
 013:server.device=1(Native Instruments Komplete Audio 1)
-014:server.device=2(Generic ThinkPad Dock USB Audio)
+014:server.device=2(ThinkPad Dock U)
 `
 
 func TestParseServerDevices(t *testing.T) {
 	got := parseServerDevices(testDump)
 	want := []Device{
-		{Name: "0", Display: "Internal", Physical: true},
-		{Name: "1", Display: "USB audio interface", Physical: true},
-		{Name: "2", Display: "Dock", Physical: true},
+		{Name: "0", Display: "Realtek ALC257", Physical: true},
+		{Name: "1", Display: "Native Instruments Komplete Audio 1", Physical: true},
+		{Name: "2", Display: "ThinkPad Dock U", Physical: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseServerDevices() = %#v, want %#v", got, want)
@@ -42,9 +42,9 @@ func TestPhysicalDevicesFallback(t *testing.T) {
 
 	got := physicalDevices("2", testDmesg, paths)
 	want := []Device{
-		{Name: "0", Display: "Internal", Physical: true},
-		{Name: "1", Display: "USB audio interface", Physical: true},
-		{Name: "2", Display: "Dock", Selected: true, Physical: true},
+		{Name: "0", Display: "Intel 200 Series HD Audio", Physical: true},
+		{Name: "1", Display: "Native Instruments Komplete Audio 1", Physical: true},
+		{Name: "2", Display: "Generic ThinkPad Dock USB Audio", Selected: true, Physical: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("physicalDevices() = %#v, want %#v", got, want)

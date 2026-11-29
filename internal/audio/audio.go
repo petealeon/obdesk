@@ -66,7 +66,7 @@ var (
 	safeValueRE    = regexp.MustCompile(`^[A-Za-z0-9_.:+\-!]+$`)
 	safeControlRE  = regexp.MustCompile(`^[A-Za-z0-9_./\[\]-]+$`)
 	audioAtRE      = regexp.MustCompile(`^audio([0-9]+) at ([A-Za-z0-9]+)`)
-	uaudioDescRE   = regexp.MustCompile(`^(uaudio[0-9]+) at .*"([^"]+)"`)
+	deviceDescRE   = regexp.MustCompile(`^([A-Za-z0-9]+) at .*"([^"]+)"`)
 	deviceNumberRE = regexp.MustCompile(`^[0-9]+$`)
 )
 
@@ -188,7 +188,7 @@ func parseServerDevices(dump string) []Device {
 		}
 		devices = append(devices, Device{
 			Name:     name,
-			Display:  friendlyDisplay("", display),
+			Display:  display,
 			Physical: true,
 		})
 	}
@@ -204,33 +204,8 @@ func numericLess(a, b string) bool {
 	return a < b
 }
 
-// friendlyDisplay keeps the menu short while still using the kernel device
-// number for switching. dmesg descriptions are the authoritative source.
-func friendlyDisplay(parent, description string) string {
-	lower := strings.ToLower(description)
-	switch {
-	case strings.Contains(lower, "thinkpad dock"):
-		return "Dock"
-	case strings.Contains(lower, "komplete audio"):
-		return "USB audio interface"
-	case strings.Contains(lower, "usb audio"):
-		return "USB audio"
-	case strings.Contains(lower, "realtek") || strings.Contains(lower, "alc") ||
-		strings.Contains(lower, "azalia") || strings.Contains(lower, "internal"):
-		return "Internal"
-	}
-	lowerParent := strings.ToLower(parent)
-	if strings.HasPrefix(lowerParent, "azalia") || strings.HasPrefix(lowerParent, "hda") {
-		return "Internal"
-	}
-	if description != "" {
-		return description
-	}
-	return parent
-}
-
 // physicalDevices lists attached /dev/audioN devices. When dmesg is readable
-// it is used to drop stale device nodes and to supply human-friendly labels.
+// it is used to drop stale device nodes and to use the reported labels.
 func physicalDevices(selected, dmesg string, paths []string) []Device {
 	present := map[string]bool{}
 	for _, path := range paths {
@@ -243,7 +218,7 @@ func physicalDevices(selected, dmesg string, paths []string) []Device {
 	parents := map[string]string{}
 	for _, line := range strings.Split(dmesg, "\n") {
 		line = strings.TrimSpace(line)
-		if m := uaudioDescRE.FindStringSubmatch(line); m != nil {
+		if m := deviceDescRE.FindStringSubmatch(line); m != nil {
 			descriptions[m[1]] = m[2]
 		}
 	}
@@ -271,7 +246,10 @@ func physicalDevices(selected, dmesg string, paths []string) []Device {
 	devices := make([]Device, 0, len(numbers))
 	for _, n := range numbers {
 		parent := parents[n]
-		display := friendlyDisplay(parent, descriptions[parent])
+		display := descriptions[parent]
+		if display == "" {
+			display = parent
+		}
 		if display == "" {
 			display = "audio" + n
 		}

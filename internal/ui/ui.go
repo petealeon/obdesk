@@ -89,14 +89,22 @@ func Menu(s audio.State) string {
 
 	out = append(out, "")
 	out = append(out, line("Input", ""))
-	out = append(out, line(fmt.Sprintf("  Level %d%%", pct(s.InputLevel)), "act:none"))
-	out = append(out, line("  -5%", "act:input:-0.05"))
-	out = append(out, line("  +5%", "act:input:+0.05"))
-	inputMute := "  Mute input"
-	if s.InputMute {
-		inputMute = "  Unmute input"
+	if _, ok := s.Controls["input.level"]; ok {
+		out = append(out, line(fmt.Sprintf("  Level %d%%", pct(s.InputLevel)), "act:none"))
+		out = append(out, line("  -5%", "act:input:-0.05"))
+		out = append(out, line("  +5%", "act:input:+0.05"))
+	} else {
+		out = append(out, line("  level not exposed by sndiod", "act:none"))
 	}
-	out = append(out, line(inputMute, "act:inputmute"))
+	if _, ok := s.Controls["input.mute"]; ok {
+		inputMute := "  Mute input"
+		if s.InputMute {
+			inputMute = "  Unmute input"
+		}
+		out = append(out, line(inputMute, "act:inputmute"))
+	} else {
+		out = append(out, line("  mute not exposed by sndiod", "act:none"))
+	}
 	rec := "off (kern.audio.record=0)"
 	if s.RecordEnabled {
 		rec = "enabled"

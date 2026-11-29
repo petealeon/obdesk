@@ -12,7 +12,7 @@ out="$HOME/obdesk-probe.txt"
 	echo
 	echo "== xmenu =="
 	if command -v xmenu >/dev/null 2>&1; then
-		xmenu -v 2>&1 || true
+		echo "xmenu: $(command -v xmenu)"
 	else
 		echo "xmenu not installed"
 	fi

@@ -12,19 +12,23 @@ Go and a C compiler are already in the OpenBSD base/ports setup here. You only n
 doas pkg_add xmenu
 ```
 
-Clone, build, install, and start the daemon:
+Clone, build, and start the daemon from the checkout:
 
 ```
 git clone https://github.com/petealeon/obdesk.git
 cd obdesk
 make
-make install
-obdeskd &
+./obdeskd &
 ```
 
-`make install` puts the commands in `~/.local/bin`; make sure that directory is in the cwm session PATH. cwm does not expand `$HOME` or run a shell.
+cwm does not expand `$HOME` or run a shell. Bind the absolute path to `obctl` in your checkout:
 
-Add these to `~/.cwmrc` by hand (see `etc/cwmrc.snippet`):
+```
+bind-key 4-a   "/absolute/path/to/obdesk/obctl audio"
+bind-key 4S-a  "/absolute/path/to/obdesk/obctl hud"
+```
+
+Optional: `make install` puts `obctl` in `~/.local/bin` and `obhud` in `~/.local/libexec/obdesk`. If `~/.local/bin` is in your cwm session PATH, the bindings can be:
 
 ```
 bind-key 4-a   "obctl audio"
@@ -35,8 +39,8 @@ Then:
 
 - `Super+A` opens the audio menu.
 - `Super+Shift+A` toggles the small HUD.
-- `obctl state` prints current audio state as JSON.
-- `obctl set output.level 0.5` is the scriptable equivalent of a menu action.
+- `./obctl state` prints current audio state as JSON.
+- `./obctl set output.level 0.5` is the scriptable equivalent of a menu action.
 
 To capture diagnostics for the next round of fixes:
 

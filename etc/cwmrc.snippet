@@ -1,13 +1,17 @@
 # obdesk audio bindings. Merge into ~/.cwmrc by hand.
-# Requires `make install` and ~/.local/bin in the cwm session PATH.
-# cwm does not expand $HOME or run a shell.
+# cwm does not expand $HOME or run a shell. Replace the path below with the
+# absolute path to obctl in your checkout.
 # In cwm, 4 is Mod4/Super; M is Meta/Alt.
-bind-key 4-a   "obctl audio"
-bind-key 4S-a  "obctl hud"
+bind-key 4-a   "/absolute/path/to/obdesk/obctl audio"
+bind-key 4S-a  "/absolute/path/to/obdesk/obctl hud"
+
+# After `make install`, with ~/.local/bin in the cwm session PATH, use:
+# bind-key 4-a   "obctl audio"
+# bind-key 4S-a  "obctl hud"
 
 # Optional application-menu entries:
-command ob-audio "obctl audio"
-command ob-hud   "obctl hud"
+command ob-audio "/absolute/path/to/obdesk/obctl audio"
+command ob-hud   "/absolute/path/to/obdesk/obctl hud"
 
 # Optional xmenu theme; add to ~/.Xresources and run xrdb -merge ~/.Xresources.
 xmenu*font: IBMPlexMono:pixelsize=14:antialias=true

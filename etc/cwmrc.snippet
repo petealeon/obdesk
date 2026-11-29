@@ -1,11 +1,13 @@
 # obdesk audio bindings. Merge into ~/.cwmrc by hand.
+# Requires `make install` and ~/.local/bin in the cwm session PATH.
+# cwm does not expand $HOME or run a shell.
 # In cwm, 4 is Mod4/Super; M is Meta/Alt.
-bind-key 4-a   "$HOME/obdesk/obctl audio"
-bind-key 4S-a  "$HOME/obdesk/obctl hud"
+bind-key 4-a   "obctl audio"
+bind-key 4S-a  "obctl hud"
 
 # Optional application-menu entries:
-command ob-audio "$HOME/obdesk/obctl audio"
-command ob-hud   "$HOME/obdesk/obctl hud"
+command ob-audio "obctl audio"
+command ob-hud   "obctl hud"
 
 # Optional xmenu theme; add to ~/.Xresources and run xrdb -merge ~/.Xresources.
 xmenu*font: IBMPlexMono:pixelsize=14:antialias=true

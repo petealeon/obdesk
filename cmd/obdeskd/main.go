@@ -53,7 +53,10 @@ func findHUD() (string, error) {
 		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "obhud"))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		candidates = append(candidates, filepath.Join(home, "obdesk", "obhud"))
+		candidates = append(candidates,
+			filepath.Join(home, "obdesk", "obhud"),
+			filepath.Join(home, ".local", "libexec", "obdesk", "obhud"),
+		)
 	}
 	candidates = append(candidates, "./hud/obhud")
 

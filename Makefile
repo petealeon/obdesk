@@ -4,7 +4,7 @@ X11BASE ?= /usr/X11R6
 BINDIR ?= $(HOME)/.local/bin
 LIBDIR ?= $(HOME)/.local/libexec/obdesk
 
-CFLAGS += -I$(X11BASE)/include -O2 -Wall
+CFLAGS += -I$(X11BASE)/include -I$(X11BASE)/include/freetype2 -O2 -Wall
 LDFLAGS += -L$(X11BASE)/lib
 LDLIBS += -lX11 -lXft -lXrender -lfontconfig
 

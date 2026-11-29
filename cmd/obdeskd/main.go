@@ -142,14 +142,19 @@ func (h *HUD) Stop() {
 	h.stopLocked()
 }
 
-func runMenu(spec string) (string, error) {
+func menuArgs(pos string) []string {
 	args := []string{"-i"}
-	if pos := os.Getenv("OBDESK_MENU_POS"); pos != "" {
+	if pos != "" {
 		args = append(args, "-p", pos)
 	}
-	args = append(args, "Audio")
+	return args
+}
 
-	cmd := exec.Command("xmenu", args...)
+func runMenu(spec string) (string, error) {
+	cmd := exec.Command("xmenu", menuArgs(os.Getenv("OBDESK_MENU_POS"))...)
+	// xmenu 4.6.1 uses argv[0] for the window title and rejects a positional
+	// title even though its usage line advertises one.
+	cmd.Args[0] = "Audio"
 	cmd.Stdin = strings.NewReader(spec)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

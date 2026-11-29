@@ -20,6 +20,12 @@ cd obdesk
 make
 ```
 
+After each rebuild, restart the daemon with:
+
+```
+sh tools/restart-daemon.sh
+```
+
 Start `obdeskd` once per X session. Add this to `~/.xsession` before `exec cwm` (see `etc/xsession.snippet`):
 
 ```

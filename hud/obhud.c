@@ -38,6 +38,9 @@ static int nlines;
 static int mapped;
 static time_t lastupdate;
 
+static void place(void);
+static void draw(void);
+
 static const char *
 env_or(const char *key, const char *def)
 {
@@ -89,14 +92,15 @@ init_x(void)
 	memset(&wa, 0, sizeof(wa));
 	wa.override_redirect = True;
 	wa.background_pixel = bgpixel;
-	wa.border_pixel = bgpixel;
+	wa.border_pixel = accent.pixel;
 	wa.event_mask = ExposureMask | StructureNotifyMask;
 
 	win = XCreateWindow(dpy, RootWindow(dpy, screen),
-	    0, 0, winw, winh, 0, DefaultDepth(dpy, screen), InputOutput,
+	    0, 0, winw, winh, 1, DefaultDepth(dpy, screen), InputOutput,
 	    visual, CWOverrideRedirect | CWBackPixel | CWBorderPixel | CWEventMask,
 	    &wa);
 	XStoreName(dpy, win, "obdesk audio");
+	place();
 }
 
 static void
@@ -168,12 +172,12 @@ show_frame(void)
 {
 	if (nlines == 0)
 		return;
-	draw();
 	if (!mapped) {
 		XMapWindow(dpy, win);
 		XRaiseWindow(dpy, win);
 		mapped = 1;
 	}
+	draw();
 	lastupdate = time(NULL);
 }
 

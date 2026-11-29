@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -91,7 +92,7 @@ func (h *HUD) Toggle(p *audio.Provider) error {
 	}
 	cmd := exec.Command(path)
 	cmd.Env = envWithDefaults()
-	cmd.Stderr = io.Discard
+	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -150,8 +151,13 @@ func runMenu(spec string) (string, error) {
 
 	cmd := exec.Command("xmenu", args...)
 	cmd.Stdin = strings.NewReader(spec)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return "", fmt.Errorf("xmenu: %w: %s", err, msg)
+		}
 		return "", fmt.Errorf("xmenu: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil

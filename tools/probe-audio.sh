@@ -1,6 +1,7 @@
 #!/bin/sh
 # Collect sanitized audio diagnostics. Output stays outside git.
 out="$HOME/obdesk-probe.txt"
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 {
 	echo "== obdesk audio probe =="
@@ -17,6 +18,23 @@ out="$HOME/obdesk-probe.txt"
 		echo "xmenu not installed"
 	fi
 	echo "DISPLAY=$DISPLAY"
+	echo
+	echo "== obdesk ipc =="
+	if [ -x "$repo/obctl" ]; then
+		"$repo/obctl" ping 2>&1 || echo "obctl ping failed"
+		"$repo/obctl" state 2>&1 | sed -n '1,80p' || true
+	else
+		echo "obctl not built at $repo/obctl"
+	fi
+	echo
+	echo "== obdesk socket =="
+	ls -la "$HOME/.obdesk" 2>&1 || echo "no $HOME/.obdesk"
+	echo
+	echo "== obdesk logs =="
+	echo "-- obdeskd.log"
+	tail -n 80 "$HOME/.obdesk/obdeskd.log" 2>&1 || true
+	echo "-- key.log"
+	tail -n 80 "$HOME/.obdesk/key.log" 2>&1 || true
 	echo
 	echo "== audio hardware =="
 	dmesg 2>/dev/null | grep -iE 'audio|uaudio|azalia|hda|codec' || echo "no audio lines in dmesg"
@@ -45,7 +63,7 @@ out="$HOME/obdesk-probe.txt"
 	sysctl kern.audio.record 2>&1 || true
 	echo
 	echo "== existing cwm audio bindings =="
-	grep -iE 'bind-key.*(audio|volume|sound)' "$HOME/.cwmrc" 2>/dev/null || echo "none"
+	grep -iE 'bind-key.*(obdesk|audio|volume|sound)' "$HOME/.cwmrc" 2>/dev/null || echo "none"
 } > "$out" 2>&1
 
 echo "wrote $out"

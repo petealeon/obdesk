@@ -1,0 +1,5 @@
+# obdesk daemon autostart. Merge into ~/.xsession before `exec cwm`.
+# Set OBDESK_DIR to the checkout directory containing obdeskd.
+OBDESK_DIR="$HOME/obdesk"
+mkdir -p "$HOME/.obdesk"
+"$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &

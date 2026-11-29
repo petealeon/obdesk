@@ -12,28 +12,29 @@ Go and a C compiler are already in the OpenBSD base/ports setup here. You only n
 doas pkg_add xmenu
 ```
 
-Clone, build, and start the daemon from the checkout:
+Clone and build:
 
 ```
 git clone https://github.com/petealeon/obdesk.git
 cd obdesk
 make
-./obdeskd &
 ```
 
-cwm does not expand `$HOME` or run a shell. Bind the absolute path to `obctl` in your checkout:
+Start `obdeskd` once per X session. Add this to `~/.xsession` before `exec cwm` (see `etc/xsession.snippet`):
 
 ```
-bind-key 4-a   "/absolute/path/to/obdesk/obctl audio"
-bind-key 4S-a  "/absolute/path/to/obdesk/obctl hud"
+mkdir -p "$HOME/.obdesk"
+"/absolute/path/to/obdesk/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
 ```
 
-Optional: `make install` puts `obctl` in `~/.local/bin` and `obhud` in `~/.local/libexec/obdesk`. If `~/.local/bin` is in your cwm session PATH, the bindings can be:
+cwm does not expand `$HOME` or run a shell. Bind the wrapper by absolute path:
 
 ```
-bind-key 4-a   "obctl audio"
-bind-key 4S-a  "obctl hud"
+bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
+bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 ```
+
+The wrapper logs failures to `~/.obdesk/key.log`, which makes silent cwm failures diagnosable. `make install` is optional; running from the checkout is fine.
 
 Then:
 

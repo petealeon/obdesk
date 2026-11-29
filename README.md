@@ -20,10 +20,14 @@ cd obdesk
 make
 ```
 
-After each rebuild, restart the daemon with:
+For an existing checkout, pull and rebuild with:
 
 ```
+git pull
+make clean
+make
 sh tools/restart-daemon.sh
+xrdb -merge ~/.Xresources
 ```
 
 Start `obdeskd` once per X session. Add this to `~/.xsession` before `exec cwm` (see `etc/xsession.snippet`):

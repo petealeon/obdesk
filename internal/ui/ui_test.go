@@ -13,9 +13,13 @@ func TestMenuOmitsUnavailableInputActions(t *testing.T) {
 			"output.level": "1.000",
 			"output.mute":  "0",
 		},
+		Devices: []audio.Device{
+			{Name: "0", Display: "Dock", Selected: true},
+		},
 		Raw: []string{
 			"output.level=1.000",
 			"output.mute=0",
+			"server.device=0(Dock)",
 		},
 	}
 
@@ -31,5 +35,8 @@ func TestMenuOmitsUnavailableInputActions(t *testing.T) {
 	}
 	if !strings.Contains(got, "act:volset:0.50") {
 		t.Fatalf("menu lost master volume actions:\n%s", got)
+	}
+	if !strings.Contains(got, "\t> Device 0 - Dock\tact:device:0") {
+		t.Fatalf("menu does not expose devices as a submenu:\n%s", got)
 	}
 }

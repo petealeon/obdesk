@@ -35,6 +35,8 @@ static int winh = 80;
 
 static char lines[MAX_LINES][LINE_LEN];
 static int nlines;
+static char shown[MAX_LINES][LINE_LEN];
+static int nshown;
 static int mapped;
 static time_t lastupdate;
 
@@ -142,26 +144,30 @@ draw(void)
 	int width = 160;
 	int height;
 
-	for (i = 0; i < nlines; i++) {
-		int w = text_width(lines[i]) + 28;
+	if (nshown == 0)
+		return;
+
+	for (i = 0; i < nshown; i++) {
+		int w = text_width(shown[i]) + 28;
 		if (w > width)
 			width = w;
 	}
-	height = 14 + nlines * lineh;
-	winw = width;
-	winh = height;
-
-	XResizeWindow(dpy, win, winw, winh);
-	place();
+	height = 14 + nshown * lineh;
+	if (winw != width || winh != height) {
+		winw = width;
+		winh = height;
+		XResizeWindow(dpy, win, winw, winh);
+		place();
+	}
 	XClearWindow(dpy, win);
 
 	draw = XftDrawCreate(dpy, win, visual, cmap);
 	if (draw == NULL)
 		return;
-	for (i = 0; i < nlines; i++) {
+	for (i = 0; i < nshown; i++) {
 		XftDrawString8(draw, i == 0 ? &accent : &fg, font,
 		    14, 12 + i * lineh,
-		    (const XftChar8 *)lines[i], (int)strlen(lines[i]));
+		    (const XftChar8 *)shown[i], (int)strlen(shown[i]));
 	}
 	XftDrawDestroy(draw);
 	XFlush(dpy);
@@ -170,8 +176,13 @@ draw(void)
 static void
 show_frame(void)
 {
+	int i;
+
 	if (nlines == 0)
 		return;
+	nshown = nlines;
+	for (i = 0; i < nshown; i++)
+		snprintf(shown[i], sizeof(shown[i]), "%s", lines[i]);
 	if (!mapped) {
 		XMapWindow(dpy, win);
 		XRaiseWindow(dpy, win);

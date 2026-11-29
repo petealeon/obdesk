@@ -49,6 +49,8 @@ Then:
 - `./obctl state` prints current audio state as JSON.
 - `./obctl set output.level 0.5` is the scriptable equivalent of a menu action.
 
+The device submenu lists only the values sndiod exposes through `server.device`. Switching physical audio devices still uses your existing `switch-audio` script; obdesk v1 does not call `doas`.
+
 To capture diagnostics for the next round of fixes:
 
 ```

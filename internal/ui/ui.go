@@ -58,9 +58,9 @@ func Menu(s audio.State) string {
 
 	out = append(out, "")
 
-	out = append(out, line("Output device", ""))
+	out = append(out, line("Output device", "act:none"))
 	if len(s.Devices) == 0 {
-		out = append(out, line("none discovered", "act:none"))
+		out = append(out, "\t"+line("none discovered", "act:none"))
 	}
 	for _, d := range s.Devices {
 		marker := "  "
@@ -71,7 +71,7 @@ func Menu(s audio.State) string {
 		if d.Display != "" {
 			label += " - " + d.Display
 		}
-		out = append(out, line(label, "act:device:"+d.Name))
+		out = append(out, "\t"+line(label, "act:device:"+d.Name))
 	}
 
 	out = append(out, "")

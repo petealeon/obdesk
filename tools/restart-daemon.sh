@@ -10,6 +10,9 @@ sleep 1
 rm -f "$HOME/.obdesk/obdesk.sock"
 
 cd "$repo"
+if [ -r "$repo/etc/Xresources.snippet" ] && command -v xrdb >/dev/null 2>&1; then
+	xrdb -merge "$repo/etc/Xresources.snippet"
+fi
 ./obdeskd >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
 sleep 1
 "$repo/obctl" ping

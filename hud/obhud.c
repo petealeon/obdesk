@@ -70,7 +70,7 @@ init_x(void)
 	visual = DefaultVisual(dpy, screen);
 	cmap = DefaultColormap(dpy, screen);
 
-	fontname = env_or("OBDESK_FONT", "IBMPlexMono:pixelsize=18:antialias=true");
+	fontname = env_or("OBDESK_FONT", "IBMPlexMono:pixelsize=16:antialias=true");
 	fgname = env_or("OBDESK_FG", "#f4f4f4");
 	bgname = env_or("OBDESK_BG", "#161616");
 

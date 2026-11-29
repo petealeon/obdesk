@@ -73,6 +73,9 @@ func Menu(s audio.State) string {
 		}
 		out = append(out, "\t"+line(label, "act:device:"+d.Name))
 	}
+	if len(s.Devices) < 2 {
+		out = append(out, "\t"+line("run tools/setup-sndiod.sh once", "act:none"))
+	}
 
 	out = append(out, "")
 	out = append(out, line("Master volume", ""))

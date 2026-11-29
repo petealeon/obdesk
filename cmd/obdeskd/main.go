@@ -31,7 +31,7 @@ type HUD struct {
 func envWithDefaults() []string {
 	env := os.Environ()
 	defaults := []string{
-		"OBDESK_FONT=IBMPlexMono:pixelsize=18:antialias=true",
+		"OBDESK_FONT=IBMPlexMono:pixelsize=16:antialias=true",
 		"OBDESK_FG=#f4f4f4",
 		"OBDESK_BG=#161616",
 	}

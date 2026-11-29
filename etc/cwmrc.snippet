@@ -10,14 +10,6 @@ bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 command ob-audio "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 command ob-hud   "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 
-# Optional xmenu theme; add to ~/.Xresources and run xrdb -merge ~/.Xresources.
-# Matches the red/black/white look of cwm's menu colours.
-xmenu*font: IBMPlexMono:pixelsize=20:antialias=true
-xmenu*height: 28
-xmenu*borderWidth: 1
-xmenu*background: #161616
-xmenu*foreground: #f4f4f4
-xmenu*selbackground: #b22222
-xmenu*selforeground: #f4f4f4
-xmenu*separator: #262626
-xmenu*border: #b22222
+# Optional xmenu theme lives in etc/Xresources.snippet:
+#   xrdb -merge /absolute/path/to/obdesk/etc/Xresources.snippet
+# tools/restart-daemon.sh merges it automatically from the checkout.

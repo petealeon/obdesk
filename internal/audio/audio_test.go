@@ -14,7 +14,25 @@ uaudio1 at uhub3 port 4 configuration 1 interface 1 "Generic ThinkPad Dock USB A
 audio2 at uaudio1
 `
 
-func TestPhysicalDevices(t *testing.T) {
+const testDump = `007:output[0].level=0..255 (255)
+012:server.device=0(Realtek ALC257)
+013:server.device=1(Native Instruments Komplete Audio 1)
+014:server.device=2(Generic ThinkPad Dock USB Audio)
+`
+
+func TestParseServerDevices(t *testing.T) {
+	got := parseServerDevices(testDump)
+	want := []Device{
+		{Name: "0", Display: "Internal", Physical: true},
+		{Name: "1", Display: "USB audio interface", Physical: true},
+		{Name: "2", Display: "Dock", Physical: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("parseServerDevices() = %#v, want %#v", got, want)
+	}
+}
+
+func TestPhysicalDevicesFallback(t *testing.T) {
 	paths := []string{
 		"/dev/audio0",
 		"/dev/audio1",
@@ -33,48 +51,34 @@ func TestPhysicalDevices(t *testing.T) {
 	}
 }
 
-func TestSndiodDevice(t *testing.T) {
-	for _, tc := range []struct {
-		flags string
-		want  string
-	}{
-		{"-f rsnd/2", "2"},
-		{"-f rsnd/0,mixer", "0"},
-		{"", ""},
-	} {
-		if got := sndiodDevice(tc.flags); got != tc.want {
-			t.Errorf("sndiodDevice(%q) = %q, want %q", tc.flags, got, tc.want)
-		}
+func TestStateChanged(t *testing.T) {
+	base := State{
+		Devices:     []Device{{Name: "0", Display: "Internal", Selected: true}},
+		OutputLevel: 0.5,
+	}
+
+	same := base
+	same.Updated = base.Updated.Add(1)
+	if stateChanged(base, same) {
+		t.Fatal("identical state reported as changed")
+	}
+
+	volume := base
+	volume.OutputLevel = 0.6
+	if !stateChanged(base, volume) {
+		t.Fatal("volume change not detected")
+	}
+
+	device := base
+	device.Devices = append(device.Devices, Device{Name: "1", Display: "Dock"})
+	if !stateChanged(base, device) {
+		t.Fatal("device change not detected")
 	}
 }
 
-func TestSwitchSteps(t *testing.T) {
-	t.Setenv("OBDESK_SWITCH_AUDIO", "")
-	steps, err := switchSteps("1")
-	if err != nil {
-		t.Fatalf("switchSteps: %v", err)
-	}
-	want := [][]string{
-		{"doas", "-n", "/usr/sbin/rcctl", "set", "sndiod", "flags", "-f rsnd/1"},
-		{"doas", "-n", "/usr/sbin/rcctl", "restart", "sndiod"},
-	}
-	if !reflect.DeepEqual(steps, want) {
-		t.Fatalf("switchSteps() = %#v, want %#v", steps, want)
-	}
-
-	t.Setenv("OBDESK_SWITCH_AUDIO", "/home/peter/bin/switch-audio")
-	steps, err = switchSteps("2")
-	if err != nil {
-		t.Fatalf("switchSteps with helper: %v", err)
-	}
-	want = [][]string{{"/home/peter/bin/switch-audio", "2"}}
-	if !reflect.DeepEqual(steps, want) {
-		t.Fatalf("switchSteps(helper) = %#v, want %#v", steps, want)
-	}
-}
-
-func TestSwitchStepsRejectsBadDevice(t *testing.T) {
-	if _, err := switchSteps("0; rm -rf /"); err == nil {
-		t.Fatal("switchSteps accepted a non-numeric device")
+func TestSetPhysicalDeviceRejectsUnknown(t *testing.T) {
+	p := New()
+	if err := p.SetPhysicalDevice("9"); err == nil {
+		t.Fatal("SetPhysicalDevice accepted an unknown device")
 	}
 }

@@ -66,6 +66,19 @@ func TestHUDIsCompact(t *testing.T) {
 	}
 }
 
+func TestMenuSuggestsOneTimeSetupWithOneDevice(t *testing.T) {
+	s := audio.State{
+		Controls:    map[string]string{"output.level": "1.000"},
+		Devices:     []audio.Device{{Name: "0", Display: "Internal", Selected: true, Physical: true}},
+		OutputLevel: 1,
+	}
+
+	got := Menu(s)
+	if !strings.Contains(got, "run tools/setup-sndiod.sh once") {
+		t.Fatalf("menu does not suggest one-time setup:\n%s", got)
+	}
+}
+
 func TestMenuExposesAllPhysicalDevices(t *testing.T) {
 	s := audio.State{
 		Controls: map[string]string{"output.level": "1.000"},

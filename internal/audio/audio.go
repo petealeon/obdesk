@@ -54,6 +54,7 @@ type State struct {
 // Provider owns the current audio state and the sndioctl monitor process.
 type Provider struct {
 	mu        sync.RWMutex
+	refreshMu sync.Mutex
 	state     State
 	onChange  func()
 	stop      chan struct{}
@@ -64,7 +65,6 @@ var (
 	appControlRE   = regexp.MustCompile(`^app/([A-Za-z0-9]+)\.level$`)
 	safeValueRE    = regexp.MustCompile(`^[A-Za-z0-9_.:+\-!]+$`)
 	safeControlRE  = regexp.MustCompile(`^[A-Za-z0-9_./\[\]-]+$`)
-	rsndRE         = regexp.MustCompile(`rsnd/([0-9]+)`)
 	audioAtRE      = regexp.MustCompile(`^audio([0-9]+) at ([A-Za-z0-9]+)`)
 	uaudioDescRE   = regexp.MustCompile(`^(uaudio[0-9]+) at .*"([^"]+)"`)
 	deviceNumberRE = regexp.MustCompile(`^[0-9]+$`)
@@ -165,11 +165,34 @@ func audioNumber(base string) string {
 	return n
 }
 
-func sndiodDevice(flags string) string {
-	if m := rsndRE.FindStringSubmatch(flags); m != nil {
-		return m[1]
+// parseServerDevices reads sndioctl -d lines such as
+// "server.device=2(ThinkPad Dock U)". The number is sndiod's selector index,
+// which matches the order of -f rsnd/N flags, so it is also the device to pass
+// back to sndioctl when switching.
+func parseServerDevices(dump string) []Device {
+	var devices []Device
+	for _, line := range strings.Split(dump, "\n") {
+		const marker = "server.device="
+		i := strings.Index(line, marker)
+		if i < 0 {
+			continue
+		}
+		rest := strings.TrimSpace(line[i+len(marker):])
+		name := leading(rest)
+		if name == "" {
+			continue
+		}
+		display := ""
+		if j := strings.Index(rest, "("); j >= 0 && strings.HasSuffix(rest, ")") {
+			display = rest[j+1 : len(rest)-1]
+		}
+		devices = append(devices, Device{
+			Name:     name,
+			Display:  friendlyDisplay("", display),
+			Physical: true,
+		})
 	}
-	return ""
+	return devices
 }
 
 func numericLess(a, b string) bool {
@@ -192,6 +215,9 @@ func friendlyDisplay(parent, description string) string {
 		return "USB audio interface"
 	case strings.Contains(lower, "usb audio"):
 		return "USB audio"
+	case strings.Contains(lower, "realtek") || strings.Contains(lower, "alc") ||
+		strings.Contains(lower, "azalia") || strings.Contains(lower, "internal"):
+		return "Internal"
 	}
 	lowerParent := strings.ToLower(parent)
 	if strings.HasPrefix(lowerParent, "azalia") || strings.HasPrefix(lowerParent, "hda") {
@@ -259,24 +285,8 @@ func physicalDevices(selected, dmesg string, paths []string) []Device {
 	return devices
 }
 
-// switchSteps returns the commands needed to select a physical device.
-// OBDESK_SWITCH_AUDIO can point at a non-interactive script; otherwise obdesk
-// calls rcctl directly through doas -n so a missing rule fails instead of
-// hanging on a password prompt.
-func switchSteps(n string) ([][]string, error) {
-	if !deviceNumberRE.MatchString(n) {
-		return nil, fmt.Errorf("invalid device number %q", n)
-	}
-	if path := os.Getenv("OBDESK_SWITCH_AUDIO"); path != "" {
-		return [][]string{{path, n}}, nil
-	}
-	return [][]string{
-		{"doas", "-n", "/usr/sbin/rcctl", "set", "sndiod", "flags", "-f rsnd/" + n},
-		{"doas", "-n", "/usr/sbin/rcctl", "restart", "sndiod"},
-	}, nil
-}
-
-// SetPhysicalDevice restarts sndiod on /dev/audioN and refreshes the snapshot.
+// SetPhysicalDevice switches sndiod's current device without restarting it, so
+// running programs keep their connection and volume keys follow the new output.
 func (p *Provider) SetPhysicalDevice(name string) error {
 	if !deviceNumberRE.MatchString(name) {
 		return fmt.Errorf("invalid device %q", name)
@@ -292,40 +302,49 @@ func (p *Provider) SetPhysicalDevice(name string) error {
 		return fmt.Errorf("unknown device %q", name)
 	}
 
-	steps, err := switchSteps(name)
-	if err != nil {
+	if _, err := run("sndioctl", "-q", "server.device="+name); err != nil {
 		return err
 	}
-	for _, args := range steps {
-		if _, err := run(args...); err != nil {
-			return err
-		}
-	}
+	return p.Refresh()
+}
 
-	// sndiod may need a moment after rcctl restart before sndioctl answers.
-	for i := 0; i < 10; i++ {
-		err = p.Refresh()
-		if err == nil {
-			return nil
-		}
-		time.Sleep(200 * time.Millisecond)
+// stateChanged reports whether a refresh produced anything the HUD cares
+// about. Polling for hotplug must not keep the HUD permanently visible.
+func stateChanged(a, b State) bool {
+	if a.Err != b.Err || a.OutputLevel != b.OutputLevel || a.OutputMute != b.OutputMute ||
+		a.RecordEnabled != b.RecordEnabled || len(a.Devices) != len(b.Devices) ||
+		len(a.Apps) != len(b.Apps) {
+		return true
 	}
-	return err
+	for i := range a.Devices {
+		if a.Devices[i] != b.Devices[i] {
+			return true
+		}
+	}
+	for i := range a.Apps {
+		if a.Apps[i].Name != b.Apps[i].Name || a.Apps[i].Level != b.Apps[i].Level {
+			return true
+		}
+	}
+	return false
 }
 
 // Refresh reads a fresh snapshot from sndioctl.
 func (p *Provider) Refresh() error {
+	p.refreshMu.Lock()
+	defer p.refreshMu.Unlock()
+
+	before := p.State()
 	raw, err := run("sndioctl")
 	if err != nil {
 		p.setErr(err.Error())
 		return err
 	}
-	flags, _ := run("rcctl", "get", "sndiod", "flags")
-	dmesg, _ := run("dmesg")
+	dump, _ := run("sndioctl", "-d")
 	rec, recErr := run("sysctl", "-n", "kern.audio.record")
 
 	previousSeen := map[string]time.Time{}
-	for _, app := range p.State().Apps {
+	for _, app := range before.Apps {
 		previousSeen[app.Name] = app.LastSeen
 	}
 
@@ -376,8 +395,18 @@ func (p *Provider) Refresh() error {
 		}
 	}
 
-	paths, _ := filepath.Glob("/dev/audio[0-9]*")
-	s.Devices = physicalDevices(sndiodDevice(flags), dmesg, paths)
+	s.Devices = parseServerDevices(dump)
+	if len(s.Devices) == 0 {
+		// sndiod was not started with multiple -f devices yet. The nodes still
+		// give us a useful list, but switching needs tools/setup-sndiod.sh.
+		dmesg, _ := run("dmesg")
+		paths, _ := filepath.Glob("/dev/audio[0-9]*")
+		s.Devices = physicalDevices("", dmesg, paths)
+	}
+	selected := leading(s.Controls["server.device"])
+	for i := range s.Devices {
+		s.Devices[i].Selected = s.Devices[i].Name == selected
+	}
 
 	sort.Slice(s.Apps, func(i, j int) bool {
 		if s.Apps[i].Level == s.Apps[j].Level {
@@ -386,12 +415,13 @@ func (p *Provider) Refresh() error {
 		return s.Apps[i].Level > s.Apps[j].Level
 	})
 
+	changed := stateChanged(before, s)
 	p.mu.Lock()
 	p.state = s
 	hook := p.onChange
 	p.mu.Unlock()
 
-	if hook != nil {
+	if changed && hook != nil {
 		hook()
 	}
 	return nil
@@ -406,6 +436,21 @@ func (p *Provider) setErr(msg string) {
 
 // Watch starts sndioctl -m and refreshes the snapshot on changes.
 func (p *Provider) Watch() {
+	// sndioctl -m reports control changes, not hotplug. Poll slowly so new or
+	// removed devices show up without restarting the daemon.
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-p.stop:
+				return
+			case <-ticker.C:
+				_ = p.Refresh()
+			}
+		}
+	}()
+
 	go func() {
 		for {
 			select {

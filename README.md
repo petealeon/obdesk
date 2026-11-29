@@ -26,8 +26,8 @@ For an existing checkout, pull and rebuild with:
 git pull
 make clean
 make
+sh tools/setup-sndiod.sh   # once, to expose all devices to sndiod
 sh tools/restart-daemon.sh
-xrdb -merge ~/.Xresources
 ```
 
 Start `obdeskd` once per X session. Add this to `~/.xsession` before `exec cwm` (see `etc/xsession.snippet`):
@@ -46,7 +46,7 @@ bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 
 The wrapper logs failures to `~/.obdesk/key.log`, which makes silent cwm failures diagnosable. `make install` is optional; running from the checkout is fine.
 
-The optional xmenu theme in `etc/cwmrc.snippet` matches cwm's red border, black background, white text, and red selected highlight. Merge it into `~/.Xresources` and run `xrdb -merge ~/.Xresources`.
+The xmenu theme lives in `etc/Xresources.snippet` and matches cwm's red border, black background, white text, and red selected highlight. `tools/restart-daemon.sh` merges it automatically; you can also run `xrdb -merge /absolute/path/to/obdesk/etc/Xresources.snippet` yourself.
 
 Then:
 
@@ -66,17 +66,23 @@ Then:
 - Type letters to jump to a matching item; Backspace clears the search.
 - 1-9 select the nth item directly.
 
+### Volume keys
+
+obdesk's own menu volume actions always target sndiod's current output. Your existing `~/bin/volume` script prefers the device saved in `~/.config/audio-device` (`snd/0`), so its keys keep adjusting internal audio. To make the keys follow the current output, rebind them to obdesk:
+
+```
+/absolute/path/to/obdesk/obctl set output.level +0.05
+/absolute/path/to/obdesk/obctl set output.level -0.05
+/absolute/path/to/obdesk/obctl set output.mute !
+```
+
+Alternatively set `~/.config/audio-device` to `default` and unset `AUDIODEVICE` so `~/bin/volume` uses the default sndio device.
+
 ### Physical device switching
 
-The device submenu lists every attached `/dev/audioN` device found in `dmesg`, labelled from the hardware description (for example `Internal`, `Dock`, and `USB audio interface`). Selecting one restarts `sndiod` on that device.
+Run `sh tools/setup-sndiod.sh` once. It sets `sndiod` flags to `-f rsnd/0 -f rsnd/1 -f rsnd/2 -f rsnd/3` and restarts it once. After that the device submenu lists every device sndiod exposes and switches with `sndioctl server.device=N`: no `doas` and no `sndiod` restart per switch, so running playback moves to the new output immediately.
 
-obdesk uses `doas -n` so a missing permission fails visibly instead of hanging on a password prompt. If `doas` does not already allow it, add a rule such as:
-
-```
-permit nopass peter as root cmd /usr/sbin/rcctl
-```
-
-Narrow the rule if you prefer. Alternatively set `OBDESK_SWITCH_AUDIO` to a non-interactive script that accepts the device number.
+If the menu shows only one device, run the setup script. `obdeskd` polls every two seconds, so attached or removed devices appear without restarting the daemon.
 
 To capture diagnostics for the next round of fixes:
 

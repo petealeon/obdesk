@@ -1,0 +1,5 @@
+/obdeskd
+/obctl
+/obhud
+*.out
+obdesk-probe.txt

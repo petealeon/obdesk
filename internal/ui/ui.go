@@ -51,70 +51,42 @@ func selectedDevice(s audio.State) (audio.Device, bool) {
 
 // Menu returns an xmenu specification for the current audio state.
 //
-// The physical devices come first on purpose: xmenu binds 1-9 to the nth item,
-// so the first entries are the device switches. Each label also starts with
-// its 1-based xmenu number and its sndiod index in brackets, which makes
-// type-to-select with 0, 1, 2 or n land on the expected device entry.
+// The layout follows the main overlay: AUDIO, Master, Applications, Output
+// Device, Input, then a Details submenu. Device labels carry their sndiod index
+// in brackets, and the global cwm bindings offer one-key switching with
+// Super+0..3; inside xmenu, digits highlight and Enter activates.
 func Menu(s audio.State) string {
 	var out []string
 
-	for i, d := range s.Devices {
-		label := fmt.Sprintf("%d[%s] %s", i+1, d.Name, d.Display)
-		if i == 0 {
-			label = "AUDIO  " + label
-		}
-		if d.Selected {
-			label += "  *current"
-		}
-		out = append(out, line(label, "act:device:"+d.Name))
-	}
-	if len(s.Devices) == 0 {
-		out = append(out, line("AUDIO  no output devices discovered", "act:none"))
-	}
-	if len(s.Devices) > 0 {
-		out = append(out, line("n      next output device", "act:device:next"))
-	}
-	if len(s.Devices) < 2 {
-		out = append(out, line("run tools/setup-sndiod.sh once", "act:none"))
-	}
-	if s.Err != "" {
-		out = append(out, line("Error: "+s.Err, "act:none"))
-	}
-
-	current, ok := selectedDevice(s)
-	currentName := "unknown"
-	if ok {
-		currentName = current.Display
-		if currentName == "" {
-			currentName = "Device " + current.Name
-		}
-	}
 	status := fmt.Sprintf("%d%%", pct(s.OutputLevel))
 	if s.OutputMute {
 		status = "MUTED"
 	}
 
-	out = append(out, "")
-	out = append(out, line(fmt.Sprintf("Output Device  %s  %s", currentName, status), "act:none"))
+	out = append(out, line("AUDIO", "act:none"))
+	if s.Err != "" {
+		out = append(out, line("Error: "+s.Err, "act:none"))
+	}
 
 	marker := "  "
 	if target(s) == audio.MasterTarget {
 		marker = "> "
 	}
-	out = append(out, line(marker+"Master  "+status, "act:target:master"))
-	out = append(out, line("    -", "act:vol:-0.05"))
-	out = append(out, line("    +", "act:vol:+0.05"))
+	out = append(out, line(marker+"Master: "+status+"  <- volume keys", "act:target:master"))
+	out = append(out, line("  -", "act:vol:-0.05"))
+	out = append(out, line("  +", "act:vol:+0.05"))
+	out = append(out, line("  Quick:", "act:none"))
 	for _, v := range []int{25, 50, 75, 100} {
-		out = append(out, line(fmt.Sprintf("    %d%%", v), fmt.Sprintf("act:volset:%.2f", float64(v)/100)))
+		out = append(out, line(fmt.Sprintf("  %d%%", v), fmt.Sprintf("act:volset:%.2f", float64(v)/100)))
 	}
-	muteLabel := "    Mute"
+	muteLabel := "  Mute"
 	if s.OutputMute {
-		muteLabel = "    Unmute"
+		muteLabel = "  Unmute"
 	}
 	out = append(out, line(muteLabel, "act:mute"))
 
 	out = append(out, "")
-	out = append(out, line(fmt.Sprintf("Applications (%d)  <- volume keys follow marked target", len(s.Apps)), "act:none"))
+	out = append(out, line("Applications", "act:none"))
 	if len(s.Apps) == 0 {
 		out = append(out, line("  none seen yet", "act:none"))
 	}
@@ -123,9 +95,45 @@ func Menu(s audio.State) string {
 		if target(s) == app.Name {
 			appMarker = "> "
 		}
-		out = append(out, line(appMarker+fmt.Sprintf("%s  %d%%", app.Name, pct(app.Level)), "act:target:app:"+app.Name))
+		state := "idle"
+		if app.Active {
+			state = "playing"
+		}
+		label := appMarker + fmt.Sprintf("%s  %d%%  (%s)", app.Name, pct(app.Level), state)
+		action := "act:target:app:" + app.Name
+		if !app.Active {
+			// Stale sndiod controls cannot become the volume-key target;
+			// their -5%/+5% submenu still adjusts the control directly.
+			action = "act:none"
+		}
+		out = append(out, line(label, action))
 		out = append(out, "\t"+line("-5%", "act:app:"+app.Name+":-0.05"))
 		out = append(out, "\t"+line("+5%", "act:app:"+app.Name+":+0.05"))
+	}
+	out = append(out, line("  < marks the volume-key target", "act:none"))
+
+	out = append(out, "")
+	out = append(out, line("Output Device", "act:none"))
+	if len(s.Devices) == 0 {
+		out = append(out, line("  no output devices discovered", "act:none"))
+	}
+	for _, d := range s.Devices {
+		name := d.Display
+		if name == "" {
+			name = "Device " + d.Name
+		}
+		label := fmt.Sprintf("  [%s] %s - %s", d.Name, d.Name, name)
+		if d.Selected {
+			label = fmt.Sprintf("> %s - %s <", d.Name, name)
+		}
+		out = append(out, line(label, "act:device:"+d.Name))
+	}
+	if len(s.Devices) > 0 {
+		out = append(out, line("  n - next output device", "act:device:next"))
+		out = append(out, line("  Super+0..3: direct switch; digits here + Enter", "act:none"))
+	}
+	if len(s.Devices) < 2 {
+		out = append(out, line("  run tools/setup-sndiod.sh once", "act:none"))
 	}
 
 	out = append(out, "")
@@ -166,7 +174,8 @@ func Menu(s audio.State) string {
 
 // HUD returns exactly one compact frame line. obhud treats a blank line as
 // end-of-frame, so the extra blank line is part of the protocol, not a second
-// visible line.
+// visible line. Only apps with a live sndio stream are shown; sndiod keeps
+// controls for applications that exited.
 func HUD(s audio.State) string {
 	deviceName := "unknown"
 	if d, ok := selectedDevice(s); ok {
@@ -182,24 +191,30 @@ func HUD(s audio.State) string {
 	}
 	text := fmt.Sprintf("Audio %s %s", deviceName, status)
 
+	var active []audio.App
+	for _, app := range s.Apps {
+		if app.Active {
+			active = append(active, app)
+		}
+	}
 	chosen := ""
 	if target(s) != audio.MasterTarget {
-		for _, app := range s.Apps {
+		for _, app := range active {
 			if app.Name == target(s) {
 				chosen = app.Name
 				break
 			}
 		}
 	}
-	if chosen == "" && len(s.Apps) > 0 {
-		chosen = s.Apps[0].Name
+	if chosen == "" && len(active) > 0 {
+		chosen = active[0].Name
 	}
 	if chosen != "" {
 		marker := ""
 		if target(s) == chosen {
 			marker = "< "
 		}
-		for _, app := range s.Apps {
+		for _, app := range active {
 			if app.Name == chosen {
 				text += " " + marker + fmt.Sprintf("%s %d%%", app.Name, pct(app.Level))
 				break

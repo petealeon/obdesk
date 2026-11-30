@@ -23,10 +23,11 @@ import (
 )
 
 type HUD struct {
-	mu      sync.Mutex
-	enabled bool
-	cmd     *exec.Cmd
-	stdin   io.WriteCloser
+	mu        sync.Mutex
+	enabled   bool
+	transient bool
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
 }
 
 func envWithDefaults() []string {
@@ -77,20 +78,18 @@ func (h *HUD) write(s audio.State) error {
 	return err
 }
 
-func (h *HUD) Toggle(p *audio.Provider) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	if h.enabled {
-		h.stopLocked()
-		return nil
-	}
-
+// startLocked starts obhud. Transient instances hide two seconds after the
+// last frame; persistent instances stay up until toggled off.
+func (h *HUD) startLocked(p *audio.Provider, transient bool) error {
 	path, err := findHUD()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(path)
+	args := []string{}
+	if transient {
+		args = append(args, "-t", "2000")
+	}
+	cmd := exec.Command(path, args...)
 	cmd.Env = envWithDefaults()
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
@@ -103,6 +102,7 @@ func (h *HUD) Toggle(p *audio.Provider) error {
 	}
 
 	h.enabled = true
+	h.transient = transient
 	h.cmd = cmd
 	h.stdin = stdin
 	if err := h.write(p.State()); err != nil {
@@ -112,10 +112,48 @@ func (h *HUD) Toggle(p *audio.Provider) error {
 	return nil
 }
 
+// Toggle switches between a persistent HUD and no HUD. A transient volume
+// flash is promoted to a persistent HUD rather than ignored.
+func (h *HUD) Toggle(p *audio.Provider) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if !h.enabled {
+		return h.startLocked(p, false)
+	}
+	if !h.transient {
+		h.stopLocked()
+		return nil
+	}
+	h.stopLocked()
+	return h.startLocked(p, false)
+}
+
+// Flash shows the HUD for two seconds after a volume or device adjustment,
+// starting it if needed and resetting the timer if it is already visible.
+func (h *HUD) Flash(p *audio.Provider) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	if !h.enabled {
+		if err := h.startLocked(p, true); err != nil {
+			log.Printf("obdeskd: start hud: %v", err)
+		}
+		return
+	}
+	if err := h.write(p.State()); err != nil {
+		h.stopLocked()
+	}
+}
+
+// Update refreshes a persistent HUD. A transient HUD is left alone: writing a
+// frame to a hidden obhud would map it again, so background polling or an app
+// stopping would look like a fresh volume adjustment. Flash handles writes for
+// transient instances.
 func (h *HUD) Update(s audio.State) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.enabled {
+	if !h.enabled || h.transient {
 		return
 	}
 	if err := h.write(s); err != nil {
@@ -134,6 +172,7 @@ func (h *HUD) stopLocked() {
 	}
 	h.cmd = nil
 	h.enabled = false
+	h.transient = false
 }
 
 func (h *HUD) Stop() {
@@ -170,6 +209,25 @@ func runMenu(spec string) (string, error) {
 
 func writeResponse(conn net.Conn, resp ipc.Response) {
 	_ = json.NewEncoder(conn).Encode(resp)
+}
+
+// shouldFlashHUD limits auto-show to adjustments the user made, not background
+// polling or plain state queries.
+func shouldFlashHUD(cmd string, args []string, action string) bool {
+	switch cmd {
+	case "volume", "device":
+		return true
+	case "set":
+		if len(args) > 0 {
+			return args[0] == "output.level" || strings.HasPrefix(args[0], "app/")
+		}
+	case "menu":
+		return strings.HasPrefix(action, "act:vol") ||
+			strings.HasPrefix(action, "act:app:") ||
+			strings.HasPrefix(action, "act:device:") ||
+			action == "act:mute"
+	}
+	return false
 }
 
 func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex) {
@@ -263,8 +321,8 @@ func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex) {
 		resp = ipc.Response{Error: "unknown command " + req.Cmd}
 	}
 
-	if resp.OK && req.Cmd != "ping" && req.Cmd != "state" && req.Cmd != "hud" {
-		hud.Update(p.State())
+	if resp.OK && shouldFlashHUD(req.Cmd, req.Args, resp.Action) {
+		hud.Flash(p)
 	}
 
 	writeResponse(conn, resp)

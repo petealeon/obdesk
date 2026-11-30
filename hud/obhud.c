@@ -2,7 +2,8 @@
  * obhud - tiny always-on-top audio readout for X11.
  *
  * Reads newline-terminated frames from stdin. A blank line ends a frame.
- * The window hides itself after a few seconds of no updates.
+ * With -t N, the window hides N milliseconds after the last update; -t 0
+ * keeps it visible until the process exits.
  */
 #include <errno.h>
 #include <locale.h>
@@ -38,10 +39,20 @@ static int nlines;
 static char shown[MAX_LINES][LINE_LEN];
 static int nshown;
 static int mapped;
-static time_t lastupdate;
+static long long lastupdate_ms;
+static int timeout_ms = 0;
 
 static void place(void);
 static void draw(void);
+
+static long long
+now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static const char *
 env_or(const char *key, const char *def)
@@ -184,7 +195,7 @@ show_frame(void)
 		mapped = 1;
 	}
 	draw();
-	lastupdate = time(NULL);
+	lastupdate_ms = now_ms();
 }
 
 static void
@@ -197,11 +208,25 @@ hide(void)
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
 	struct pollfd fds[2];
 	char buf[8192];
 	size_t used = 0;
+	int ch;
+
+	while ((ch = getopt(argc, argv, "t:")) != -1) {
+		switch (ch) {
+		case 't':
+			timeout_ms = atoi(optarg);
+			if (timeout_ms < 0)
+				timeout_ms = 0;
+			break;
+		default:
+			fprintf(stderr, "usage: obhud [-t milliseconds]\n");
+			return 1;
+		}
+	}
 
 	init_x();
 
@@ -211,7 +236,11 @@ main(void)
 	fds[1].events = POLLIN;
 
 	for (;;) {
-		int timeout = mapped ? 500 : -1;
+		int timeout = -1;
+		if (mapped && timeout_ms > 0) {
+			long long elapsed = now_ms() - lastupdate_ms;
+			timeout = elapsed < timeout_ms ? 100 : 0;
+		}
 		int ready = poll(fds, 2, timeout);
 		char *p;
 		char *e;
@@ -256,7 +285,8 @@ main(void)
 			}
 		}
 
-		if (mapped && difftime(time(NULL), lastupdate) >= 6)
+		if (mapped && timeout_ms > 0 &&
+		    now_ms() - lastupdate_ms >= timeout_ms)
 			hide();
 	}
 

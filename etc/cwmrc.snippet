@@ -2,7 +2,8 @@
 # cwm does not expand $HOME or run a shell. Replace the path below with the
 # absolute path to tools/obdesk-key.sh in your checkout.
 # The wrapper logs stdout/stderr to ~/.obdesk/key.log.
-# In cwm, 4 is Mod4/Super; M is Meta/Alt.
+# In cwm, 4 is Mod4/Super; M is Meta/Alt. A binding like 4-1 means hold Super
+# while pressing 1; it is not typed in sequence. Reload cwm after merging.
 bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 
@@ -12,8 +13,11 @@ bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
 bind-key 4-0   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
 bind-key 4-1   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 1"
 bind-key 4-2   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
+bind-key 4-3   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
 
 # Volume keys follow the target marked in the audio overlay.
+# Remove or replace any old ~/bin/volume bindings; that script can pin volume
+# to snd/0 regardless of the selected output.
 bind-key XF86AudioRaiseVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh volup"
 bind-key XF86AudioLowerVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh voldown"
 bind-key XF86AudioMute        "/absolute/path/to/obdesk/tools/obdesk-key.sh mute"

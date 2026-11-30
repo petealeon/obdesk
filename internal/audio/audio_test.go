@@ -15,9 +15,9 @@ audio2 at uaudio1
 `
 
 const testDump = `007:output[0].level=0..255 (255)
-012:server.device=0(Realtek ALC257)
-013:server.device=1(Native Instruments Komplete Audio 1)
-014:server.device=2(ThinkPad Dock U)
+ 012:server.device=0(Realtek ALC257)
+ 013:server.device=1(Native Instruments Komplete Audio 1)
+ 014:server.device=2(ThinkPad Dock U)
 `
 
 func TestParseServerDevices(t *testing.T) {
@@ -74,6 +74,42 @@ func TestStateChanged(t *testing.T) {
 	if !stateChanged(base, device) {
 		t.Fatal("device change not detected")
 	}
+
+	active := base
+	active.Apps = []App{{Name: "Firefox", Level: 0.5, Active: true}}
+	if !stateChanged(base, active) {
+		t.Fatal("app activity change not detected")
+	}
+}
+
+func TestAppNameMatchesSndiod(t *testing.T) {
+	for in, want := range map[string]string{
+		"firefox":                            "firefox",
+		"Firefox":                            "firefox",
+		"mpv-player":                         "mpvplayer",
+		"A_Very_Long_Name_That_Is_Truncated": "averylongnameth",
+		"123":                                "noname",
+	} {
+		if got := appName(in); got != want {
+			t.Fatalf("appName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAppNamesFromFstat(t *testing.T) {
+	out := `USER CMD PID FD MOUNT INUM MODE SZ|DV R/W
+peter sndiod 100 3 /tmp/sndio 12 srwxr-xr-x 0
+peter firefox 4711 9 /tmp/sndio 19 srwxr-xr-x 0
+peter Firefox 4712 9 /tmp/sndio 19 srwxr-xr-x 0
+peter sndioctl 4800 5 /tmp/sndio 19 srwxr-xr-x 0
+`
+	got := appNamesFromFstat(out)
+	if !got["firefox"] {
+		t.Fatalf("fstat names = %#v, want firefox", got)
+	}
+	if len(got) != 1 {
+		t.Fatalf("fstat names = %#v, want only firefox", got)
+	}
 }
 
 func TestSetPhysicalDeviceRejectsUnknown(t *testing.T) {
@@ -85,7 +121,7 @@ func TestSetPhysicalDeviceRejectsUnknown(t *testing.T) {
 
 func TestSetVolumeTarget(t *testing.T) {
 	p := New()
-	p.state.Apps = []App{{Name: "Firefox", Level: 0.5}}
+	p.state.Apps = []App{{Name: "Firefox", Level: 0.5, Active: true}}
 	p.state.VolumeTarget = MasterTarget
 
 	if err := p.SetVolumeTarget("Firefox"); err != nil {
@@ -95,6 +131,10 @@ func TestSetVolumeTarget(t *testing.T) {
 		t.Fatalf("VolumeTarget = %q, want Firefox", got)
 	}
 
+	p.state.Apps = append(p.state.Apps, App{Name: "Stale", Level: 0.25})
+	if err := p.SetVolumeTarget("Stale"); err == nil {
+		t.Fatal("SetVolumeTarget accepted an inactive app")
+	}
 	if err := p.SetVolumeTarget("NoSuchApp"); err == nil {
 		t.Fatal("SetVolumeTarget accepted an unknown app")
 	}

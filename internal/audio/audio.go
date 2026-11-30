@@ -32,10 +32,13 @@ type Device struct {
 	Physical bool   `json:"physical"`
 }
 
-// App is one per-application playback volume exposed by sndiod.
+// App is one per-application playback volume exposed by sndiod. sndiod keeps
+// app controls after a client exits, so Active distinguishes a live sndio
+// stream from a stale control name.
 type App struct {
 	Name     string    `json:"name"`
 	Level    float64   `json:"level"`
+	Active   bool      `json:"active"`
 	LastSeen time.Time `json:"last_seen"`
 }
 
@@ -66,6 +69,8 @@ type Provider struct {
 	dmesg       string
 	dmesgLoaded bool
 }
+
+const ctlNameMax = 16
 
 var (
 	appControlRE   = regexp.MustCompile(`^app/([A-Za-z0-9]+)\.level$`)
@@ -153,6 +158,85 @@ func parseFloat(s string) (float64, bool) {
 func parseBool(s string) bool {
 	v, err := strconv.Atoi(leading(strings.TrimSpace(s)))
 	return err == nil && v != 0
+}
+
+// appName mirrors sndiod's opt_mkapp(): keep letters only, lower-case them,
+// and truncate to the sndio control-name limit. That makes a process command
+// name comparable to an app/NAME.level control.
+func appName(who string) string {
+	var b strings.Builder
+	for _, r := range who {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			r += 'a' - 'A'
+		case r >= 'a' && r <= 'z':
+		default:
+			continue
+		}
+		if b.Len() == ctlNameMax-1 {
+			break
+		}
+		b.WriteRune(r)
+	}
+	if b.Len() == 0 {
+		return "noname"
+	}
+	return b.String()
+}
+
+// sndioSockets lists the Unix sockets sndiod uses for audio streams. sndiod
+// itself and sndioctl hold server/control sockets there too; those are filtered
+// out by command name below.
+func sndioSockets() []string {
+	var paths []string
+	for _, pattern := range []string{"/tmp/sndio/sock*", "/tmp/sndio-*/sock*"} {
+		matches, _ := filepath.Glob(pattern)
+		paths = append(paths, matches...)
+	}
+	return paths
+}
+
+// appNamesFromFstat turns fstat rows into the sanitized names sndiod uses for
+// app controls. fstat columns are USER CMD PID FD ..., so CMD and PID are
+// fields 1 and 2. Header and socket-only rows are ignored by the PID check.
+func appNamesFromFstat(out string) map[string]bool {
+	active := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[2])
+		if err != nil || pid <= 0 {
+			continue
+		}
+		name := appName(fields[1])
+		if name == "" || name == "sndiod" || name == "sndioctl" {
+			continue
+		}
+		active[name] = true
+	}
+	return active
+}
+
+// activeAppNames reports which sndiod app controls belong to a process that
+// currently has an audio stream open. sndiod keeps app controls after clients
+// exit, so sndioctl alone cannot tell a live stream from a stale control.
+//
+// No process-name fallback is used: a running Firefox with stopped audio is
+// not an active stream. If fstat cannot read the sockets, the honest answer is
+// that no active app can be identified.
+func activeAppNames() map[string]bool {
+	paths := sndioSockets()
+	if len(paths) == 0 {
+		return map[string]bool{}
+	}
+	fstatArgs := append([]string{"fstat"}, paths...)
+	out, err := run(fstatArgs...)
+	if err != nil {
+		return map[string]bool{}
+	}
+	return appNamesFromFstat(out)
 }
 
 func audioNumber(base string) string {
@@ -326,13 +410,13 @@ func (p *Provider) SetVolumeTarget(target string) error {
 	if target != MasterTarget {
 		found := false
 		for _, app := range p.State().Apps {
-			if app.Name == target {
+			if app.Name == target && app.Active {
 				found = true
 				break
 			}
 		}
 		if !found {
-			return fmt.Errorf("unknown volume target %q", target)
+			return fmt.Errorf("unknown or inactive volume target %q", target)
 		}
 	}
 
@@ -371,7 +455,8 @@ func stateChanged(a, b State) bool {
 		}
 	}
 	for i := range a.Apps {
-		if a.Apps[i].Name != b.Apps[i].Name || a.Apps[i].Level != b.Apps[i].Level {
+		if a.Apps[i].Name != b.Apps[i].Name || a.Apps[i].Level != b.Apps[i].Level ||
+			a.Apps[i].Active != b.Apps[i].Active {
 			return true
 		}
 	}
@@ -391,6 +476,7 @@ func (p *Provider) Refresh() error {
 	}
 	dump, _ := run("sndioctl", "-d")
 	rec, recErr := run("sysctl", "-n", "kern.audio.record")
+	activeApps := activeAppNames()
 
 	previousSeen := map[string]time.Time{}
 	for _, app := range before.Apps {
@@ -440,7 +526,12 @@ func (p *Provider) Refresh() error {
 			if seen.IsZero() {
 				seen = s.Updated
 			}
-			s.Apps = append(s.Apps, App{Name: m[1], Level: v, LastSeen: seen})
+			s.Apps = append(s.Apps, App{
+				Name:     m[1],
+				Level:    v,
+				Active:   activeApps[m[1]],
+				LastSeen: seen,
+			})
 		}
 	}
 
@@ -467,6 +558,9 @@ func (p *Provider) Refresh() error {
 	}
 
 	sort.Slice(s.Apps, func(i, j int) bool {
+		if s.Apps[i].Active != s.Apps[j].Active {
+			return s.Apps[i].Active
+		}
 		if s.Apps[i].Level == s.Apps[j].Level {
 			return s.Apps[i].Name < s.Apps[j].Name
 		}
@@ -478,14 +572,16 @@ func (p *Provider) Refresh() error {
 		s.VolumeTarget = MasterTarget
 	}
 	if s.VolumeTarget != MasterTarget {
-		stillPresent := false
+		stillActive := false
 		for _, app := range s.Apps {
-			if app.Name == s.VolumeTarget {
-				stillPresent = true
+			if app.Name == s.VolumeTarget && app.Active {
+				stillActive = true
 				break
 			}
 		}
-		if !stillPresent {
+		if !stillActive {
+			// A stopped app must not keep the volume keys pointed at a
+			// stale sndiod control. Fall back to master/current output.
 			s.VolumeTarget = MasterTarget
 		}
 	}

@@ -1,5 +1,6 @@
 # obdesk daemon autostart. Merge into ~/.xsession before `exec cwm`.
-# Set OBDESK_DIR to the checkout directory containing obdeskd.
+# Set OBDESK_DIR to the current checkout directory containing obdeskd.
+# A stale directory leaves no daemon and makes every key wrapper call fail.
 OBDESK_DIR="$HOME/obdesk"
 mkdir -p "$HOME/.obdesk"
 [ ! -r "$OBDESK_DIR/etc/Xresources.snippet" ] || \

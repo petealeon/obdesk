@@ -38,47 +38,56 @@ func TestMenuOmitsUnavailableInputActions(t *testing.T) {
 	if !strings.Contains(got, "act:volset:0.50") {
 		t.Fatalf("menu lost master volume actions:\n%s", got)
 	}
-	if !strings.Contains(got, "AUDIO  1[0] Dock  *current\tact:device:0") {
-		t.Fatalf("menu does not expose device 0 as a top-level switch:\n%s", got)
-	}
 }
 
-func TestHUDIsOneLineWithSelectedApp(t *testing.T) {
+func TestMenuFollowsRequestedLayout(t *testing.T) {
 	s := audio.State{
+		Controls: map[string]string{"output.level": "1.000"},
 		Devices: []audio.Device{
-			{Name: "0", Display: "Internal"},
+			{Name: "0", Display: "Realtek ALC257", Physical: true},
 			{Name: "2", Display: "ThinkPad Dock U", Selected: true, Physical: true},
 		},
-		OutputLevel:  1,
-		InputLevel:   0.9,
-		Apps:         []audio.App{{Name: "Firefox", Level: 0.5}},
-		VolumeTarget: "Firefox",
-	}
-
-	got := HUD(s)
-	want := "Audio ThinkPad Dock U 100% < Firefox 50%\n\n"
-	if got != want {
-		t.Fatalf("HUD = %q, want %q", got, want)
-	}
-	if strings.Contains(got, "INPUT") {
-		t.Fatalf("HUD still shows input level:\n%s", got)
-	}
-}
-
-func TestHUDDoesNotMarkUnselectedApp(t *testing.T) {
-	s := audio.State{
-		Devices:      []audio.Device{{Name: "2", Display: "ThinkPad Dock U", Selected: true}},
-		OutputLevel:  0.5,
-		Apps:         []audio.App{{Name: "Firefox", Level: 0.5}},
+		Apps: []audio.App{
+			{Name: "Firefox", Level: 0.5, Active: true},
+			{Name: "Stale", Level: 0.25},
+		},
+		Raw:          []string{"output.level=1.000"},
 		VolumeTarget: audio.MasterTarget,
+		OutputLevel:  1,
 	}
 
-	got := HUD(s)
-	if !strings.Contains(got, "Audio ThinkPad Dock U 50% Firefox 50%") {
-		t.Fatalf("HUD lost the inline app line:\n%s", got)
+	got := Menu(s)
+	sections := []string{
+		"AUDIO\tact:none",
+		"> Master: 100%  <- volume keys\tact:target:master",
+		"Applications\tact:none",
+		"Output Device\tact:none",
+		"Input\tact:none",
+		"Details >\tact:none",
 	}
-	if strings.Contains(got, "<") {
-		t.Fatalf("HUD marked an app as the volume target:\n%s", got)
+	last := -1
+	for _, section := range sections {
+		i := strings.Index(got, section)
+		if i < 0 {
+			t.Fatalf("menu missing section %q:\n%s", section, got)
+		}
+		if i <= last {
+			t.Fatalf("section %q is out of order:\n%s", section, got)
+		}
+		last = i
+	}
+
+	for _, want := range []string{
+		"  Firefox  50%  (playing)\tact:target:app:Firefox",
+		"  Stale  25%  (idle)\tact:none",
+		"> 2 - ThinkPad Dock U <\tact:device:2",
+		"  [0] 0 - Realtek ALC257\tact:device:0",
+		"  n - next output device\tact:device:next",
+		"  Super+0..3: direct switch; digits here + Enter\tact:none",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("menu missing %q:\n%s", want, got)
+		}
 	}
 }
 
@@ -96,28 +105,59 @@ func TestMenuSuggestsOneTimeSetupWithOneDevice(t *testing.T) {
 	}
 }
 
-func TestMenuExposesAllPhysicalDevices(t *testing.T) {
+func TestHUDIsOneLineWithSelectedApp(t *testing.T) {
 	s := audio.State{
-		Controls: map[string]string{"output.level": "1.000"},
 		Devices: []audio.Device{
-			{Name: "0", Display: "Realtek ALC257", Physical: true},
-			{Name: "1", Display: "Native Instruments Komplete Audio 1", Physical: true},
+			{Name: "0", Display: "Internal"},
 			{Name: "2", Display: "ThinkPad Dock U", Selected: true, Physical: true},
 		},
 		OutputLevel:  1,
+		InputLevel:   0.9,
+		Apps:         []audio.App{{Name: "Firefox", Level: 0.5, Active: true}},
+		VolumeTarget: "Firefox",
+	}
+
+	got := HUD(s)
+	want := "Audio ThinkPad Dock U 100% < Firefox 50%\n\n"
+	if got != want {
+		t.Fatalf("HUD = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "INPUT") {
+		t.Fatalf("HUD still shows input level:\n%s", got)
+	}
+}
+
+func TestHUDDoesNotMarkUnselectedApp(t *testing.T) {
+	s := audio.State{
+		Devices:      []audio.Device{{Name: "2", Display: "ThinkPad Dock U", Selected: true}},
+		OutputLevel:  0.5,
+		Apps:         []audio.App{{Name: "Firefox", Level: 0.5, Active: true}},
 		VolumeTarget: audio.MasterTarget,
 	}
 
-	got := Menu(s)
-	for _, want := range []string{
-		"AUDIO  1[0] Realtek ALC257\tact:device:0",
-		"2[1] Native Instruments Komplete Audio 1\tact:device:1",
-		"3[2] ThinkPad Dock U  *current\tact:device:2",
-		"n      next output device\tact:device:next",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("menu missing %q:\n%s", want, got)
-		}
+	got := HUD(s)
+	if !strings.Contains(got, "Audio ThinkPad Dock U 50% Firefox 50%") {
+		t.Fatalf("HUD lost the inline app line:\n%s", got)
+	}
+	if strings.Contains(got, "<") {
+		t.Fatalf("HUD marked an app as the volume target:\n%s", got)
+	}
+}
+
+func TestHUDIgnoresInactiveApps(t *testing.T) {
+	s := audio.State{
+		Devices:     []audio.Device{{Name: "2", Display: "ThinkPad Dock U", Selected: true}},
+		OutputLevel: 0.5,
+		Apps: []audio.App{
+			{Name: "StaleFirefox", Level: 0.5},
+		},
+		VolumeTarget: audio.MasterTarget,
+	}
+
+	got := HUD(s)
+	want := "Audio ThinkPad Dock U 50%\n\n"
+	if got != want {
+		t.Fatalf("HUD = %q, want %q", got, want)
 	}
 }
 
@@ -128,16 +168,16 @@ func TestMenuMarksVolumeTarget(t *testing.T) {
 			"app/Firefox.level": "0.500",
 		},
 		Devices:      []audio.Device{{Name: "0", Display: "Internal", Selected: true}},
-		Apps:         []audio.App{{Name: "Firefox", Level: 0.5}},
+		Apps:         []audio.App{{Name: "Firefox", Level: 0.5, Active: true}},
 		OutputLevel:  1,
 		VolumeTarget: "Firefox",
 	}
 
 	got := Menu(s)
-	if !strings.Contains(got, "  Master  100%\tact:target:master") {
+	if !strings.Contains(got, "  Master: 100%  <- volume keys\tact:target:master") {
 		t.Fatalf("menu does not expose the master target:\n%s", got)
 	}
-	if !strings.Contains(got, "> Firefox  50%\tact:target:app:Firefox") {
+	if !strings.Contains(got, "> Firefox  50%  (playing)\tact:target:app:Firefox") {
 		t.Fatalf("menu does not mark the selected app target:\n%s", got)
 	}
 }

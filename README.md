@@ -55,20 +55,24 @@ Then:
 - `Super+A` opens the audio menu.
 - `Super+Shift+A` toggles the one-line HUD in the top-right corner.
 - `Super+D` / `Super+Shift+D` cycle output devices without opening a menu.
+- `Super+0` through `Super+3` switch directly to a device by its sndiod index. Add bindings for more indexes if sndiod exposes more than four.
 - `./obctl state` prints current audio state as JSON.
 - `./obctl set output.level 0.5` is the scriptable raw sndioctl equivalent.
 
 ### Main overlay
 
-The first entries are the physical outputs. Each label starts with its xmenu number (1, 2, 3, ...) and its sndiod index in brackets (`[0]`, `[1]`, ...), and the current device is marked `*current`. Below them are:
+The menu follows this order:
 
-- `Master` with `-`, `+`, and quick `25% 50% 75% 100%` levels.
-- `Applications` with per-app `-5%` / `+5%`.
-- `Output Device` showing the current device and level.
+- `AUDIO`
+- `Master:` with `-`, `+`, and quick `25% 50% 75% 100%` levels.
+- `Applications` with each app, its level, and per-app `-5%` / `+5%`.
+- `Output Device` with the current output marked `> N - Name <` and every device available for one-key selection.
 - `Input`, with actions only when sndiod exposes them.
 - `Details >`, a pop-out containing the raw `sndioctl` lines.
 
-The line prefixed with `>` in `Master` or `Applications` is the target that the volume keys control. Selecting an app line makes its volume keys adjust that app; if the app disappears, the target falls back to `Master`. `Mute` still toggles sndiod's master output mute.
+The line prefixed with `>` in `Master` or `Applications` is the target that the volume keys control. `Master` means sndiod's current output volume, so it follows whichever device is selected. Selecting an app labelled `playing` makes the volume keys adjust that app; when it stops playing, the target falls back to `Master`. Idle controls stay available for one-off `-5%` / `+5%` adjustments, but cannot become the volume-key target. `Mute` still toggles sndiod's master output mute.
+
+sndiod keeps `app/NAME.level` controls after a program exits. obdesk checks which processes currently hold sndio sockets via `fstat`, so only live streams are labelled `playing` and are the only apps shown in the HUD. If `fstat` cannot read the sockets, obdesk reports no active app rather than guessing from process names.
 
 ### Keyboard navigation
 
@@ -81,13 +85,16 @@ The line prefixed with `>` in `Master` or `Applications` is the target that the 
 - Type letters to jump to a matching item; Backspace clears the search.
 - 1-9 highlight the nth item.
 
-Because xmenu 4.6.1 only highlights on a number key, press Enter to activate. The device entries are first, so `1` highlights device `[0]`, `2` highlights `[1]`, and so on. Typing `0` finds the `[0]` entry, and typing `n` finds `next output device`. For true one-key switching, use the global `Super+D` / `Super+Shift+D` bindings or bind digits directly:
+Because xmenu 4.6.1 only highlights on a number key, press Enter to activate. Device labels show their sndiod index in brackets (`[0]`, `[1]`, ...), and typing `n` finds `next output device`. For true one-key switching inside or outside the menu, use the global bindings below rather than a bare digit:
 
 ```
 bind-key 4-0 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
 bind-key 4-1 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 1"
 bind-key 4-2 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
+bind-key 4-3 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
 ```
+
+In cwm, `4-1` means hold Super while pressing `1`; it is not a chord typed in sequence. After editing `~/.cwmrc`, restart cwm or run `cwm -n` to check the file. If a binding still does nothing, check `~/.obdesk/key.log`: it records every wrapper invocation. No entry means cwm never ran the binding (old cwmrc, wrong keysym, or no reload). An entry ending in `obdeskd not running` means the daemon needs `sh tools/restart-daemon.sh` and the correct absolute path in `~/.xsession`.
 
 ### Volume keys
 
@@ -115,7 +122,9 @@ The HUD is one line, for example:
 Audio ThinkPad Dock U 100% < Firefox 50%
 ```
 
-The `<` marks the app currently selected as the volume target. The HUD process starts only while the HUD is enabled, then exits when you toggle it off.
+The `<` marks the active app currently selected as the volume target. Only apps with a live sndio stream are shown, so a stale `app/firefox.level` control no longer keeps Firefox in the HUD.
+
+`Super+Shift+A` toggles a persistent HUD, and promotes a temporary HUD to persistent if one is showing. Volume keys, mute, and device switches also pop the HUD up automatically if it is hidden and hide it two seconds after the last adjustment; if the HUD is already up, an adjustment only refreshes it and resets the timer. Background polls never pop a hidden HUD up. The HUD process starts only while needed and exits when toggled off.
 
 Expect roughly 12 MB resident for `obdeskd` and 11-12 MB for `obhud`. That is mostly fixed runtime cost: Go reserves virtual memory and runs a garbage collector, while the HUD links Xlib, Xft, fontconfig, and FreeType. It is not a leak. To keep it modest, `obdeskd` uses a lower GC target, reads `dmesg` once instead of on every two-second poll, and the HUD keeps only one displayed line. Linker stripping (`-ldflags="-s -w"`) shrinks the binaries on disk but does not materially change resident memory.
 

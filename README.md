@@ -4,6 +4,44 @@ Small keyboard-driven audio overlay for OpenBSD 8.0 with cwm.
 
 This is an experimental personal project. It is not production software, has no warranty, and may break your audio setup or your workflow. Use it only on a machine you are willing to fix by hand.
 
+## After pulling on OpenBSD
+
+On this machine the checkout is `~/dev/obdesk`. Pull, rebuild, and restart the daemon like this:
+
+```
+cd ~/dev/obdesk
+git pull
+make clean
+make
+sh tools/restart-daemon.sh
+```
+
+Only run `sh tools/setup-sndiod.sh` once, or when the device list is wrong. Do not run it on every pull.
+
+`restart-daemon.sh` now merges `~/.Xresources` into the live X session. Verify the shared theme with:
+
+```
+xrdb -query | grep '^xmenu\.'
+```
+
+If that prints nothing, `~/.xsession` is still stale. Replace the old block that mentions `$HOME/dev/obdeskd` or `etc/Xresources.snippet` with:
+
+```
+[ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
+mkdir -p "$HOME/.obdesk"
+OBDESK_DIR="$HOME/dev/obdesk"
+"$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
+```
+
+Then log out and back in (or restart the X session). cwm bindings are documented separately in `etc/cwmrc.snippet`; `~/.cwmrc` already has the main ones on this machine.
+
+Quick checks after restarting:
+
+- `Super+A` opens the overlay. Type `o2` and press Enter to select the ThinkPad Dock.
+- `./obctl state` should show device `2` with `"selected": true` and `"preferred_device": "2"`.
+- If the output drifts back, check `grep restored ~/.obdesk/obdeskd.log`.
+- For a full diagnostic dump, run `sh tools/probe-audio.sh` and read `~/obdesk-probe.txt`.
+
 ## Test on OpenBSD
 
 Go and a C compiler are already in the OpenBSD base/ports setup here. You only need `xmenu`:

@@ -30,22 +30,6 @@ type HUD struct {
 	stdin     io.WriteCloser
 }
 
-func envWithDefaults() []string {
-	env := os.Environ()
-	defaults := []string{
-		"OBDESK_FONT=IBMPlexMono:pixelsize=16:antialias=true",
-		"OBDESK_FG=#f4f4f4",
-		"OBDESK_BG=#161616",
-	}
-	for _, kv := range defaults {
-		key := strings.SplitN(kv, "=", 2)[0]
-		if os.Getenv(key) == "" {
-			env = append(env, kv)
-		}
-	}
-	return env
-}
-
 func findHUD() (string, error) {
 	var candidates []string
 	if v := os.Getenv("OBDESK_HUD"); v != "" {
@@ -90,7 +74,7 @@ func (h *HUD) startLocked(p *audio.Provider, transient bool) error {
 		args = append(args, "-t", "2000")
 	}
 	cmd := exec.Command(path, args...)
-	cmd.Env = envWithDefaults()
+	cmd.Env = os.Environ()
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

@@ -51,10 +51,9 @@ func selectedDevice(s audio.State) (audio.Device, bool) {
 
 // Menu returns an xmenu specification for the current audio state.
 //
-// The layout follows the main overlay: AUDIO, Master, Applications, Output
-// Device, Input, then a Details submenu. Device labels carry their sndiod index
-// in brackets, and the global cwm bindings offer one-key switching with
-// Super+0..3; inside xmenu, digits highlight and Enter activates.
+// This is the main overlay layout: AUDIO, Master, Applications, Output Device,
+// Input, then Details. It is intentionally terse; explanations live in README
+// and the cwm snippet, not in the menu.
 func Menu(s audio.State) string {
 	var out []string
 
@@ -72,10 +71,9 @@ func Menu(s audio.State) string {
 	if target(s) == audio.MasterTarget {
 		marker = "> "
 	}
-	out = append(out, line(marker+"Master: "+status+"  <- volume keys", "act:target:master"))
+	out = append(out, line(marker+"Master: "+status, "act:target:master"))
 	out = append(out, line("  -", "act:vol:-0.05"))
 	out = append(out, line("  +", "act:vol:+0.05"))
-	out = append(out, line("  Quick:", "act:none"))
 	for _, v := range []int{25, 50, 75, 100} {
 		out = append(out, line(fmt.Sprintf("  %d%%", v), fmt.Sprintf("act:volset:%.2f", float64(v)/100)))
 	}
@@ -110,7 +108,6 @@ func Menu(s audio.State) string {
 		out = append(out, "\t"+line("-5%", "act:app:"+app.Name+":-0.05"))
 		out = append(out, "\t"+line("+5%", "act:app:"+app.Name+":+0.05"))
 	}
-	out = append(out, line("  < marks the volume-key target", "act:none"))
 
 	out = append(out, "")
 	out = append(out, line("Output Device", "act:none"))
@@ -130,10 +127,6 @@ func Menu(s audio.State) string {
 	}
 	if len(s.Devices) > 0 {
 		out = append(out, line("  n - next output device", "act:device:next"))
-		out = append(out, line("  Super+0..3: direct switch; digits here + Enter", "act:none"))
-	}
-	if len(s.Devices) < 2 {
-		out = append(out, line("  run tools/setup-sndiod.sh once", "act:none"))
 	}
 
 	out = append(out, "")

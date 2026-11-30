@@ -3,7 +3,8 @@
  *
  * Reads newline-terminated frames from stdin. A blank line ends a frame.
  * With -t N, the window hides N milliseconds after the last update; -t 0
- * keeps it visible until the process exits.
+ * keeps it visible until the process exits. Font and colors come from the
+ * shared xmenu.* X resources, so the HUD matches the menus.
  */
 #include <errno.h>
 #include <locale.h>
@@ -16,13 +17,16 @@
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/Xresource.h>
 #include <X11/Xft/Xft.h>
 
 /* The protocol is one line, but keep room for an inline error suffix. */
 #define MAX_LINES 2
 #define LINE_LEN 256
+#define RES_LEN 256
 
 static Display *dpy;
+static XrmDatabase xdb;
 static Window win;
 static Visual *visual;
 static Colormap cmap;
@@ -55,11 +59,17 @@ now_ms(void)
 }
 
 static const char *
-env_or(const char *key, const char *def)
+resource_or(const char *key, const char *def, char *buf, size_t n)
 {
-	const char *v = getenv(key);
+	XrmValue val;
+	char *type;
 
-	return (v != NULL && *v != '\0') ? v : def;
+	if (xdb != NULL && XrmGetResource(xdb, key, "*", &type, &val) == True &&
+	    val.addr != NULL && val.size > 0) {
+		snprintf(buf, n, "%.*s", (int)val.size, (char *)val.addr);
+		return buf;
+	}
+	return def;
 }
 
 static void
@@ -69,6 +79,10 @@ init_x(void)
 	const char *fontname;
 	const char *fgname;
 	const char *bgname;
+	char *resources;
+	static char fontbuf[RES_LEN];
+	static char fgbuf[64];
+	static char bgbuf[64];
 	XftColor bgcolor;
 
 	setlocale(LC_ALL, "");
@@ -78,13 +92,18 @@ init_x(void)
 		fprintf(stderr, "obhud: cannot open display\n");
 		exit(1);
 	}
+	resources = XResourceManagerString(dpy);
+	if (resources != NULL)
+		xdb = XrmGetStringDatabase(resources);
 	screen = DefaultScreen(dpy);
 	visual = DefaultVisual(dpy, screen);
 	cmap = DefaultColormap(dpy, screen);
 
-	fontname = env_or("OBDESK_FONT", "IBMPlexMono:pixelsize=16:antialias=true");
-	fgname = env_or("OBDESK_FG", "#f4f4f4");
-	bgname = env_or("OBDESK_BG", "#161616");
+	/* One theme source: xmenu.* in ~/.Xresources. */
+	fontname = resource_or("xmenu.font", "IBMPlexMono:pixelsize=16:antialias=true",
+	    fontbuf, sizeof(fontbuf));
+	fgname = resource_or("xmenu.foreground", "#f4f4f4", fgbuf, sizeof(fgbuf));
+	bgname = resource_or("xmenu.background", "#161616", bgbuf, sizeof(bgbuf));
 
 	font = XftFontOpenName(dpy, screen, fontname);
 	if (font == NULL) {
@@ -204,6 +223,7 @@ hide(void)
 	if (!mapped)
 		return;
 	XUnmapWindow(dpy, win);
+	XFlush(dpy);
 	mapped = 0;
 }
 
@@ -292,6 +312,8 @@ main(int argc, char **argv)
 
 	hide();
 	XDestroyWindow(dpy, win);
+	if (xdb != NULL)
+		XrmDestroyDatabase(xdb);
 	XCloseDisplay(dpy);
 	return 0;
 }

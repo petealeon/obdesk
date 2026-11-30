@@ -59,7 +59,7 @@ func TestMenuFollowsRequestedLayout(t *testing.T) {
 	got := Menu(s)
 	sections := []string{
 		"AUDIO\tact:none",
-		"> Master: 100%  <- volume keys\tact:target:master",
+		"> Master: 100%\tact:target:master",
 		"Applications\tact:none",
 		"Output Device\tact:none",
 		"Input\tact:none",
@@ -83,7 +83,6 @@ func TestMenuFollowsRequestedLayout(t *testing.T) {
 		"> 2 - ThinkPad Dock U <\tact:device:2",
 		"  [0] 0 - Realtek ALC257\tact:device:0",
 		"  n - next output device\tact:device:next",
-		"  Super+0..3: direct switch; digits here + Enter\tact:none",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("menu missing %q:\n%s", want, got)
@@ -91,7 +90,47 @@ func TestMenuFollowsRequestedLayout(t *testing.T) {
 	}
 }
 
-func TestMenuSuggestsOneTimeSetupWithOneDevice(t *testing.T) {
+func TestMenuMatchesEarlierSpecExactly(t *testing.T) {
+	s := audio.State{
+		Controls:     map[string]string{"output.level": "1.000"},
+		Devices:      []audio.Device{{Name: "0", Display: "Internal", Selected: true, Physical: true}},
+		OutputLevel:  1,
+		VolumeTarget: audio.MasterTarget,
+	}
+
+	want := strings.Join([]string{
+		"AUDIO\tact:none",
+		"> Master: 100%\tact:target:master",
+		"  -\tact:vol:-0.05",
+		"  +\tact:vol:+0.05",
+		"  25%\tact:volset:0.25",
+		"  50%\tact:volset:0.50",
+		"  75%\tact:volset:0.75",
+		"  100%\tact:volset:1.00",
+		"  Mute\tact:mute",
+		"",
+		"Applications\tact:none",
+		"  none seen yet\tact:none",
+		"",
+		"Output Device\tact:none",
+		"> 0 - Internal <\tact:device:0",
+		"  n - next output device\tact:device:next",
+		"",
+		"Input\tact:none",
+		"  level not exposed by sndiod\tact:none",
+		"  mute not exposed by sndiod\tact:none",
+		"  Recording off (kern.audio.record=0)\tact:none",
+		"",
+		"Details >\tact:none",
+		"\tno controls\tact:none",
+		"",
+	}, "\n")
+	if got := Menu(s); got != want {
+		t.Fatalf("Menu() =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestMenuKeepsLayoutWithOneDevice(t *testing.T) {
 	s := audio.State{
 		Controls:     map[string]string{"output.level": "1.000"},
 		Devices:      []audio.Device{{Name: "0", Display: "Internal", Selected: true, Physical: true}},
@@ -100,8 +139,11 @@ func TestMenuSuggestsOneTimeSetupWithOneDevice(t *testing.T) {
 	}
 
 	got := Menu(s)
-	if !strings.Contains(got, "run tools/setup-sndiod.sh once") {
-		t.Fatalf("menu does not suggest one-time setup:\n%s", got)
+	if strings.Contains(got, "setup-sndiod") {
+		t.Fatalf("menu gained a setup hint outside the requested layout:\n%s", got)
+	}
+	if !strings.Contains(got, "> 0 - Internal <\tact:device:0") {
+		t.Fatalf("menu lost the single selected device:\n%s", got)
 	}
 }
 
@@ -174,7 +216,7 @@ func TestMenuMarksVolumeTarget(t *testing.T) {
 	}
 
 	got := Menu(s)
-	if !strings.Contains(got, "  Master: 100%  <- volume keys\tact:target:master") {
+	if !strings.Contains(got, "  Master: 100%\tact:target:master") {
 		t.Fatalf("menu does not expose the master target:\n%s", got)
 	}
 	if !strings.Contains(got, "> Firefox  50%  (playing)\tact:target:app:Firefox") {

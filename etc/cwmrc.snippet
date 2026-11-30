@@ -27,6 +27,6 @@ command ob-audio "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 command ob-hud   "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 command ob-dev   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
 
-# Optional xmenu theme lives in etc/Xresources.snippet:
-#   xrdb -merge /absolute/path/to/obdesk/etc/Xresources.snippet
-# tools/restart-daemon.sh merges it automatically from the checkout.
+# Theme: keep one xmenu.* block in ~/.Xresources and load it in ~/.xsession.
+# xmenu and the obdesk HUD both read those resources; there is no obdesk-only
+# theme file. cwm menus read ~/.cwmrc, so keep matching hex values there.

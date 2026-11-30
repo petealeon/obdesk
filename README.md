@@ -33,6 +33,7 @@ sh tools/restart-daemon.sh
 Start `obdeskd` once per X session. Add this to `~/.xsession` before `exec cwm` (see `etc/xsession.snippet`):
 
 ```
+[ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
 mkdir -p "$HOME/.obdesk"
 "/absolute/path/to/obdesk/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
 ```
@@ -48,7 +49,21 @@ bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
 
 The wrapper logs failures to `~/.obdesk/key.log`, which makes silent cwm failures diagnosable. `make install` is optional; running from the checkout is fine.
 
-The xmenu theme lives in `etc/Xresources.snippet` and matches cwm's red border, black background, white text, and red selected highlight. `tools/restart-daemon.sh` merges it automatically; you can also run `xrdb -merge /absolute/path/to/obdesk/etc/Xresources.snippet` yourself.
+There is one theme source: `~/.Xresources`. Load it from `~/.xsession` as shown above. `xmenu` and the obdesk HUD both read the same `xmenu.*` resources, so there is no obdesk-specific theme file and no `OBDESK_FONT` / `OBDESK_FG` / `OBDESK_BG` variables. For this machine's cwm look, the shared block is:
+
+```
+xmenu*font: IBMPlexMono:pixelsize=20:antialias=true
+xmenu*height: 28
+xmenu*borderWidth: 1
+xmenu*background: #161616
+xmenu*foreground: #f4f4f4
+xmenu*selbackground: #b22222
+xmenu*selforeground: #f4f4f4
+xmenu*separator: #262626
+xmenu*border: #b22222
+```
+
+cwm itself reads `~/.cwmrc`, so keep the matching hex values there too. The HUD uses `xmenu.font`, `xmenu.foreground`, and `xmenu.background`; the remaining keys style `xmenu`.
 
 Then:
 
@@ -94,7 +109,7 @@ bind-key 4-2 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
 bind-key 4-3 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
 ```
 
-In cwm, `4-1` means hold Super while pressing `1`; it is not a chord typed in sequence. After editing `~/.cwmrc`, restart cwm or run `cwm -n` to check the file. If a binding still does nothing, check `~/.obdesk/key.log`: it records every wrapper invocation. No entry means cwm never ran the binding (old cwmrc, wrong keysym, or no reload). An entry ending in `obdeskd not running` means the daemon needs `sh tools/restart-daemon.sh` and the correct absolute path in `~/.xsession`.
+In cwm, `4-1` means hold Super while pressing `1`; it is not a chord typed in sequence. After editing `~/.cwmrc`, restart cwm or run `cwm -n` to check the file. If a binding still does nothing, check `~/.obdesk/key.log`: it records every wrapper invocation. No entry means cwm never ran the binding (old cwmrc, wrong keysym, or no reload). An entry ending in `obdeskd not running` means the daemon needs `sh tools/restart-daemon.sh` and the correct absolute path in `~/.xsession`. On this machine, replace the stale `OBDESK_DIR="$HOME/dev/obdeskd"` with `OBDESK_DIR="$HOME/dev/obdesk"`.
 
 ### Volume keys
 
@@ -124,7 +139,7 @@ Audio ThinkPad Dock U 100% < Firefox 50%
 
 The `<` marks the active app currently selected as the volume target. Only apps with a live sndio stream are shown, so a stale `app/firefox.level` control no longer keeps Firefox in the HUD.
 
-`Super+Shift+A` toggles a persistent HUD, and promotes a temporary HUD to persistent if one is showing. Volume keys, mute, and device switches also pop the HUD up automatically if it is hidden and hide it two seconds after the last adjustment; if the HUD is already up, an adjustment only refreshes it and resets the timer. Background polls never pop a hidden HUD up. The HUD process starts only while needed and exits when toggled off.
+`Super+Shift+A` toggles a persistent HUD, and promotes a temporary HUD to persistent if one is showing. Volume keys, mute, and device switches also pop the HUD up automatically if it is hidden. A temporary HUD hides two seconds after the last adjustment; it does not stay up unless you explicitly turned it on. If the HUD is already up, an adjustment only refreshes it and resets the timer. Background polls never pop a hidden HUD up. The HUD process stays resident while hidden so it can reappear instantly, and exits only when toggled off.
 
 Expect roughly 12 MB resident for `obdeskd` and 11-12 MB for `obhud`. That is mostly fixed runtime cost: Go reserves virtual memory and runs a garbage collector, while the HUD links Xlib, Xft, fontconfig, and FreeType. It is not a leak. To keep it modest, `obdeskd` uses a lower GC target, reads `dmesg` once instead of on every two-second poll, and the HUD keeps only one displayed line. Linker stripping (`-ldflags="-s -w"`) shrinks the binaries on disk but does not materially change resident memory.
 

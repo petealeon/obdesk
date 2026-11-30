@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -59,11 +60,11 @@ func TestMenuFollowsRequestedLayout(t *testing.T) {
 	got := Menu(s)
 	sections := []string{
 		"AUDIO\tact:none",
-		"> Master: 100%\tact:target:master",
+		"> [m] Master: 100%\tact:target:master",
 		"Applications\tact:none",
 		"Output Device\tact:none",
 		"Input\tact:none",
-		"Details >\tact:none",
+		"[dd] Details >\tact:none",
 	}
 	last := -1
 	for _, section := range sections {
@@ -78,11 +79,11 @@ func TestMenuFollowsRequestedLayout(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"  Firefox  50%  (playing)\tact:target:app:Firefox",
-		"  Stale  25%  (idle)\tact:none",
-		"> 2 - ThinkPad Dock U <\tact:device:2",
-		"  [0] 0 - Realtek ALC257\tact:device:0",
-		"  n - next output device\tact:device:next",
+		"  [aa] Firefox  50%  (playing)\tact:target:app:Firefox",
+		"  [ab] Stale  25%  (idle)\tact:none",
+		"> [o2] 2 - ThinkPad Dock U <\tact:device:2",
+		"  [o0] 0 - Realtek ALC257\tact:device:0",
+		"  [on] next output device\tact:device:next",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("menu missing %q:\n%s", want, got)
@@ -100,33 +101,77 @@ func TestMenuMatchesEarlierSpecExactly(t *testing.T) {
 
 	want := strings.Join([]string{
 		"AUDIO\tact:none",
-		"> Master: 100%\tact:target:master",
-		"  -\tact:vol:-0.05",
-		"  +\tact:vol:+0.05",
-		"  25%\tact:volset:0.25",
-		"  50%\tact:volset:0.50",
-		"  75%\tact:volset:0.75",
-		"  100%\tact:volset:1.00",
-		"  Mute\tact:mute",
+		"> [m] Master: 100%\tact:target:master",
+		"  [m-] -\tact:vol:-0.05",
+		"  [m+] +\tact:vol:+0.05",
+		"  [m25] 25%\tact:volset:0.25",
+		"  [m50] 50%\tact:volset:0.50",
+		"  [m75] 75%\tact:volset:0.75",
+		"  [m100] 100%\tact:volset:1.00",
+		"  [mm] Mute\tact:mute",
 		"",
 		"Applications\tact:none",
 		"  none seen yet\tact:none",
 		"",
 		"Output Device\tact:none",
-		"> 0 - Internal <\tact:device:0",
-		"  n - next output device\tact:device:next",
+		"> [o0] 0 - Internal <\tact:device:0",
+		"  [on] next output device\tact:device:next",
 		"",
 		"Input\tact:none",
 		"  level not exposed by sndiod\tact:none",
 		"  mute not exposed by sndiod\tact:none",
 		"  Recording off (kern.audio.record=0)\tact:none",
 		"",
-		"Details >\tact:none",
+		"[dd] Details >\tact:none",
 		"\tno controls\tact:none",
 		"",
 	}, "\n")
 	if got := Menu(s); got != want {
 		t.Fatalf("Menu() =\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestMenuShortcutsAreUnique(t *testing.T) {
+	s := audio.State{
+		Controls: map[string]string{
+			"output.level": "1.000",
+			"input.level":  "0.500",
+			"input.mute":   "0",
+		},
+		Devices: []audio.Device{
+			{Name: "0", Display: "Internal", Selected: true},
+			{Name: "1", Display: "Interface"},
+			{Name: "2", Display: "Dock"},
+			{Name: "3", Display: "Spare"},
+		},
+		Apps: []audio.App{
+			{Name: "Firefox", Level: 0.5, Active: true},
+			{Name: "Mpv", Level: 0.25},
+		},
+		Raw:          []string{"output.level=1.000"},
+		OutputLevel:  1,
+		VolumeTarget: audio.MasterTarget,
+	}
+
+	code := regexp.MustCompile(`^[\t> ]*\[([a-z0-9+-]+)\]`)
+	seen := map[string]bool{}
+	for _, row := range strings.Split(Menu(s), "\n") {
+		m := code.FindStringSubmatch(row)
+		if m == nil {
+			continue
+		}
+		if seen[m[1]] {
+			t.Fatalf("duplicate shortcut %q in row %q", m[1], row)
+		}
+		seen[m[1]] = true
+	}
+	for _, want := range []string{"m", "m-", "m+", "m25", "m50", "m75", "m100", "mm", "aa", "ab", "o0", "o1", "o2", "o3", "on", "il", "i-", "i+", "im", "dd"} {
+		if !seen[want] {
+			t.Fatalf("shortcut %q missing from menu", want)
+		}
+	}
+	if strings.Contains(Menu(s), "\t[aa-]") {
+		t.Fatal("app adjustment became a submenu instead of a direct action")
 	}
 }
 
@@ -142,7 +187,7 @@ func TestMenuKeepsLayoutWithOneDevice(t *testing.T) {
 	if strings.Contains(got, "setup-sndiod") {
 		t.Fatalf("menu gained a setup hint outside the requested layout:\n%s", got)
 	}
-	if !strings.Contains(got, "> 0 - Internal <\tact:device:0") {
+	if !strings.Contains(got, "> [o0] 0 - Internal <\tact:device:0") {
 		t.Fatalf("menu lost the single selected device:\n%s", got)
 	}
 }
@@ -216,10 +261,10 @@ func TestMenuMarksVolumeTarget(t *testing.T) {
 	}
 
 	got := Menu(s)
-	if !strings.Contains(got, "  Master: 100%\tact:target:master") {
+	if !strings.Contains(got, "  [m] Master: 100%\tact:target:master") {
 		t.Fatalf("menu does not expose the master target:\n%s", got)
 	}
-	if !strings.Contains(got, "> Firefox  50%  (playing)\tact:target:app:Firefox") {
+	if !strings.Contains(got, "> [aa] Firefox  50%  (playing)\tact:target:app:Firefox") {
 		t.Fatalf("menu does not mark the selected app target:\n%s", got)
 	}
 }

@@ -51,6 +51,28 @@ func TestPhysicalDevicesFallback(t *testing.T) {
 	}
 }
 
+func TestShouldRestoreDevice(t *testing.T) {
+	s := State{Devices: []Device{
+		{Name: "0", Display: "Internal", Selected: true},
+		{Name: "2", Display: "ThinkPad Dock U"},
+	}}
+
+	for _, tc := range []struct {
+		name      string
+		preferred string
+		want      bool
+	}{
+		{"preferred selected", "0", false},
+		{"preferred present but not selected", "2", true},
+		{"preferred absent", "3", false},
+		{"no preference", "", false},
+	} {
+		if got := shouldRestoreDevice(s, tc.preferred); got != tc.want {
+			t.Fatalf("shouldRestoreDevice(%q) = %v, want %v", tc.preferred, got, tc.want)
+		}
+	}
+}
+
 func TestStateChanged(t *testing.T) {
 	base := State{
 		Devices:     []Device{{Name: "0", Display: "Internal", Selected: true}},

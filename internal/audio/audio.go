@@ -10,6 +10,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,30 +45,33 @@ type App struct {
 
 // State is the snapshot consumed by the menu and the HUD.
 type State struct {
-	Devices       []Device          `json:"devices"`
-	OutputLevel   float64           `json:"output_level"`
-	OutputMute    bool              `json:"output_mute"`
-	InputLevel    float64           `json:"input_level"`
-	InputMute     bool              `json:"input_mute"`
-	Apps          []App             `json:"apps"`
-	RecordEnabled bool              `json:"record_enabled"`
-	VolumeTarget  string            `json:"volume_target"`
-	Controls      map[string]string `json:"controls"`
-	Raw           []string          `json:"raw"`
-	Err           string            `json:"error,omitempty"`
-	Updated       time.Time         `json:"updated"`
+	Devices         []Device          `json:"devices"`
+	OutputLevel     float64           `json:"output_level"`
+	OutputMute      bool              `json:"output_mute"`
+	InputLevel      float64           `json:"input_level"`
+	InputMute       bool              `json:"input_mute"`
+	Apps            []App             `json:"apps"`
+	RecordEnabled   bool              `json:"record_enabled"`
+	VolumeTarget    string            `json:"volume_target"`
+	PreferredDevice string            `json:"preferred_device,omitempty"`
+	Controls        map[string]string `json:"controls"`
+	Raw             []string          `json:"raw"`
+	Err             string            `json:"error,omitempty"`
+	Updated         time.Time         `json:"updated"`
 }
 
 // Provider owns the current audio state and the sndioctl monitor process.
 type Provider struct {
-	mu          sync.RWMutex
-	refreshMu   sync.Mutex
-	state       State
-	onChange    func()
-	stop        chan struct{}
-	closeOnce   sync.Once
-	dmesg       string
-	dmesgLoaded bool
+	mu            sync.RWMutex
+	refreshMu     sync.Mutex
+	state         State
+	onChange      func()
+	stop          chan struct{}
+	closeOnce     sync.Once
+	dmesg         string
+	dmesgLoaded   bool
+	desiredDevice string
+	lastRestore   time.Time
 }
 
 const ctlNameMax = 16
@@ -158,6 +162,27 @@ func parseFloat(s string) (float64, bool) {
 func parseBool(s string) bool {
 	v, err := strconv.Atoi(leading(strings.TrimSpace(s)))
 	return err == nil && v != 0
+}
+
+// shouldRestoreDevice reports whether sndiod drifted away from the output the
+// user last chose through obdesk. sndiod can migrate the default sub-device
+// back to its first working device after a hotplug or reopen event, even when
+// the preferred device is still present.
+func shouldRestoreDevice(s State, preferred string) bool {
+	if preferred == "" {
+		return false
+	}
+	present := false
+	selected := false
+	for _, d := range s.Devices {
+		if d.Name != preferred {
+			continue
+		}
+		present = true
+		selected = d.Selected
+		break
+	}
+	return present && !selected
 }
 
 // appName mirrors sndiod's opt_mkapp(): keep letters only, lower-case them,
@@ -370,7 +395,10 @@ func (p *Provider) SetPhysicalDevice(name string) error {
 		return fmt.Errorf("unknown device %q", name)
 	}
 
+	previous := p.preferredDevice()
+	p.setPreferredDevice(name)
 	if _, err := run("sndioctl", "-q", "server.device="+name); err != nil {
+		p.setPreferredDevice(previous)
 		return err
 	}
 	return p.Refresh()
@@ -429,6 +457,35 @@ func (p *Provider) SetVolumeTarget(target string) error {
 		p.notify()
 	}
 	return nil
+}
+
+// preferredDevice returns the output last chosen through obdesk.
+func (p *Provider) preferredDevice() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.desiredDevice
+}
+
+// setPreferredDevice records an explicit obdesk device choice.
+func (p *Provider) setPreferredDevice(name string) {
+	p.mu.Lock()
+	p.desiredDevice = name
+	p.mu.Unlock()
+}
+
+// logRestore reports an automatic correction at most once every 30 seconds so
+// a persistently failing device does not fill the daemon log.
+func (p *Provider) logRestore(name string) {
+	now := time.Now()
+	p.mu.Lock()
+	due := now.Sub(p.lastRestore) >= 30*time.Second
+	if due {
+		p.lastRestore = now
+	}
+	p.mu.Unlock()
+	if due {
+		log.Printf("obdeskd: restored preferred output device %s", name)
+	}
 }
 
 // notify runs the change hook with a fresh snapshot.
@@ -555,6 +612,28 @@ func (p *Provider) Refresh() error {
 	selected := leading(s.Controls["server.device"])
 	for i := range s.Devices {
 		s.Devices[i].Selected = s.Devices[i].Name == selected
+	}
+
+	preferred := p.preferredDevice()
+	if preferred == "" {
+		// The first snapshot establishes the baseline. Later changes are only
+		// recorded when they come through SetPhysicalDevice.
+		for _, d := range s.Devices {
+			if d.Selected {
+				preferred = d.Name
+				p.setPreferredDevice(preferred)
+				break
+			}
+		}
+	}
+	s.PreferredDevice = preferred
+	if shouldRestoreDevice(s, preferred) {
+		if _, err := run("sndioctl", "-q", "server.device="+preferred); err == nil {
+			for i := range s.Devices {
+				s.Devices[i].Selected = s.Devices[i].Name == preferred
+			}
+			p.logRestore(preferred)
+		}
 	}
 
 	sort.Slice(s.Apps, func(i, j int) bool {
@@ -778,9 +857,8 @@ func (p *Provider) Apply(action string) error {
 		if len(parts) != 3 {
 			return fmt.Errorf("invalid app action %q", action)
 		}
-		if err := p.SetVolumeTarget(parts[1]); err != nil {
-			return err
-		}
+		// A one-off adjustment must work for idle controls too. Only an
+		// explicit act:target:app action changes the volume-key target.
 		control = "app/" + parts[1] + ".level"
 		value = parts[2]
 	default:

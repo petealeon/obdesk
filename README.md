@@ -30,7 +30,7 @@ sh tools/setup-sndiod.sh   # once, to expose all devices to sndiod
 sh tools/restart-daemon.sh
 ```
 
-Start `obdeskd` once per X session. Add this to `~/.xsession` before `exec cwm` (see `etc/xsession.snippet`):
+Start `obdeskd` once per X session. Replace the old `$HOME/dev/obdeskd` / `etc/Xresources.snippet` block in `~/.xsession` with this before `exec cwm` (see `etc/xsession.snippet`):
 
 ```
 [ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
@@ -49,7 +49,7 @@ bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
 
 The wrapper logs failures to `~/.obdesk/key.log`, which makes silent cwm failures diagnosable. `make install` is optional; running from the checkout is fine.
 
-There is one theme source: `~/.Xresources`. Load it from `~/.xsession` as shown above. `xmenu` and the obdesk HUD both read the same `xmenu.*` resources, so there is no obdesk-specific theme file and no `OBDESK_FONT` / `OBDESK_FG` / `OBDESK_BG` variables. For this machine's cwm look, the shared block is:
+There is one theme source: `~/.Xresources`. Load it from `~/.xsession` as shown above; `sh tools/restart-daemon.sh` also merges it immediately into the live session. If the overlay still uses the default xmenu look, check `xrdb -query | grep '^xmenu\.'` and remove any stale `etc/Xresources.snippet` line from `~/.xsession`. `xmenu` and the obdesk HUD both read the same `xmenu.*` resources, so there is no obdesk-specific theme file and no `OBDESK_FONT` / `OBDESK_FG` / `OBDESK_BG` variables. For this machine's cwm look, the shared block is:
 
 ```
 xmenu*font: IBMPlexMono:pixelsize=20:antialias=true
@@ -79,13 +79,13 @@ Then:
 The menu follows this order:
 
 - `AUDIO`
-- `Master:` with `-`, `+`, and quick `25% 50% 75% 100%` levels.
-- `Applications` with each app, its level, and per-app `-5%` / `+5%`.
-- `Output Device` with the current output marked `> N - Name <` and every device available for one-key selection.
+- `[m] Master:` with `[m-] -`, `[m+] +`, and quick `[m25] 25%` through `[m100] 100%` levels.
+- `Applications` with each app, its level, and per-app `[a?-]` / `[a?+]` adjustments.
+- `Output Device` with the current output marked `> [oN] N - Name <` and every device available by code.
 - `Input`, with actions only when sndiod exposes them.
-- `Details >`, a pop-out containing the raw `sndioctl` lines.
+- `[dd] Details >`, a pop-out containing the raw `sndioctl` lines.
 
-The line prefixed with `>` in `Master` or `Applications` is the target that the volume keys control. `Master` means sndiod's current output volume, so it follows whichever device is selected. Selecting an app labelled `playing` makes the volume keys adjust that app; when it stops playing, the target falls back to `Master`. Idle controls stay available for one-off `-5%` / `+5%` adjustments, but cannot become the volume-key target. `Mute` still toggles sndiod's master output mute.
+The bracketed text is a type-ahead code: type it, then press Enter. Codes are unique, so `[o2]` always means device 2 and `[m50]` always means the 50% master level. The line prefixed with `>` in `Master` or `Applications` is the target that the volume keys control. `Master` means sndiod's current output volume, so it follows whichever device is selected. Selecting an app labelled `playing` makes the volume keys adjust that app; when it stops playing, the target falls back to `Master`. Idle controls stay available for one-off `-5%` / `+5%` adjustments, but cannot become the volume-key target. `Mute` still toggles sndiod's master output mute.
 
 sndiod keeps `app/NAME.level` controls after a program exits. obdesk checks which processes currently hold sndio sockets via `fstat`, so only live streams are labelled `playing` and are the only apps shown in the HUD. If `fstat` cannot read the sockets, obdesk reports no active app rather than guessing from process names.
 
@@ -100,7 +100,7 @@ sndiod keeps `app/NAME.level` controls after a program exits. obdesk checks whic
 - Type letters to jump to a matching item; Backspace clears the search.
 - 1-9 highlight the nth item.
 
-Because xmenu 4.6.1 only highlights on a number key, press Enter to activate. Device labels show their sndiod index in brackets (`[0]`, `[1]`, ...), and typing `n` finds `next output device`. For true one-key switching inside or outside the menu, use the global bindings below rather than a bare digit:
+The fastest in-menu method is the bracketed code shown on every actionable row: type `[o2]` as `o2`, then press Enter. This is xmenu's type-to-select, not a chord; it works while the menu owns the keyboard. The old `1-9` keys only highlight the nth row in xmenu 4.6.1 and still need Enter, so prefer the printed codes. xmenu grabs the keyboard while open, so cwm's global digit bindings do not fire inside the menu; they are for switching without opening it:
 
 ```
 bind-key 4-0 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
@@ -127,7 +127,7 @@ The equivalent direct commands are `obctl volume up`, `obctl volume down`, and `
 
 Run `sh tools/setup-sndiod.sh` once. It sets `sndiod` flags to `-f rsnd/0 -f rsnd/1 -f rsnd/2 -f rsnd/3` and restarts it once. After that the device entries list every device sndiod exposes, using the exact name reported in `server.device=(...)`, and switch with `sndioctl server.device=N`: no `doas` and no `sndiod` restart per switch, so running playback moves to the new output immediately.
 
-If the menu shows only one device, run the setup script. `obdeskd` polls every two seconds, so attached or removed devices appear without restarting the daemon.
+If the menu shows only one device, run the setup script. `obdeskd` polls every two seconds, so attached or removed devices appear without restarting the daemon. It also keeps the last device chosen through obdesk as the preferred output: if sndiod migrates back to device 0 after a retain/reopen event, obdeskd re-applies the preferred device while it remains present. Choose another device through obdesk to change that preference; old `switch-audio` / `audio-output` scripts that also call `sndioctl server.device` will fight it and should be left unbound. An app started with `AUDIODEVICE=snd/0` is pinned to that sub-device and will not follow `server.device`; restart it with `AUDIODEVICE` unset or set to `default`.
 
 ### HUD and memory footprint
 

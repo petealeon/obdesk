@@ -19,6 +19,11 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 	fi
 	echo "DISPLAY=$DISPLAY"
 	echo
+	echo "== Xresources =="
+	xrdb -query 2>/dev/null | grep -E '^xmenu\.' || echo "xmenu resources not loaded"
+	echo "-- ~/.xsession obdesk/theme lines"
+	grep -nE 'xrdb|Xresources|OBDESK_DIR|obdeskd' "$HOME/.xsession" 2>/dev/null || true
+	echo
 	echo "== obdesk ipc =="
 	if [ -x "$repo/obctl" ]; then
 		"$repo/obctl" ping 2>&1 || echo "obctl ping failed"

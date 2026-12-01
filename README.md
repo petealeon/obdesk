@@ -328,6 +328,7 @@ Diagnostics:
 
 ```
 sh tools/probe-audio.sh    # writes ~/obdesk-probe.txt
+sh tools/probe-display.sh  # appends xrandr output to ~/obdesk-display-probe.txt
 sh tools/smoke-audio.sh    # non-interactive checks and a short checklist
 ```
 

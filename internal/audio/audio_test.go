@@ -9,53 +9,74 @@ const testDmesg = `azalia0 at pci0 dev 31 function 3 "Intel 200 Series HD Audio"
 azalia0: codecs: Realtek ALC257, Intel/0x280b, using Realtek ALC257
 audio0 at azalia0
 uaudio0 at uhub3 port 3 configuration 1 interface 1 "Native Instruments Komplete Audio 1" rev 2.00/0.13 addr 5
+uaudio0: class v1, full-speed, sync, channels: 2 play, 2 rec, 4 ctls
 audio1 at uaudio0
 uaudio1 at uhub3 port 4 configuration 1 interface 1 "Generic ThinkPad Dock USB Audio" rev 2.00/0.12 addr 6
+uaudio1: class v1, full-speed, sync, channels: 2 play, 2 rec, 4 ctls
 audio2 at uaudio1
 `
 
-const testDump = `007:output[0].level=0..255 (255)
+func TestParseServerDevices(t *testing.T) {
+	got := parseServerDevices(`007:output[0].level=0..255 (255)
  012:server.device=0(Realtek ALC257)
  013:server.device=1(Native Instruments Komplete Audio 1)
  014:server.device=2(ThinkPad Dock U)
-`
-
-func TestParseServerDevices(t *testing.T) {
-	got := parseServerDevices(testDump)
+ 015:server.device=3
+`)
 	want := []Device{
-		{Name: "0", Display: "Realtek ALC257", Physical: true},
-		{Name: "1", Display: "Native Instruments Komplete Audio 1", Physical: true},
-		{Name: "2", Display: "ThinkPad Dock U", Physical: true},
+		{Name: "0", Display: "Realtek ALC257"},
+		{Name: "1", Display: "Native Instruments Komplete Audio 1"},
+		{Name: "2", Display: "ThinkPad Dock U"},
+		{Name: "3", Display: ""},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseServerDevices() = %#v, want %#v", got, want)
 	}
 }
 
-func TestPhysicalDevicesFallback(t *testing.T) {
-	paths := []string{
-		"/dev/audio0",
-		"/dev/audio1",
-		"/dev/audio2",
-		"/dev/audio3", // stale node with no dmesg entry
+func TestMergeDevicesDropsDetachedAndFillsDisplay(t *testing.T) {
+	parsed := []Device{
+		{Name: "0", Display: "Realtek ALC257"},
+		{Name: "1", Display: "Native Instruments Komplete Audio 1"},
+		{Name: "2", Display: "ThinkPad Dock U"},
+		{Name: "3", Display: ""},
 	}
-
-	got := physicalDevices("2", testDmesg, paths)
+	got := mergeDevices(parsed, parseDmesg(testDmesg), true)
 	want := []Device{
-		{Name: "0", Display: "Intel 200 Series HD Audio", Physical: true},
-		{Name: "1", Display: "Native Instruments Komplete Audio 1", Physical: true},
-		{Name: "2", Display: "Generic ThinkPad Dock USB Audio", Selected: true, Physical: true},
+		{Name: "0", Display: "Realtek ALC257"},
+		{Name: "1", Display: "Native Instruments Komplete Audio 1"},
+		{Name: "2", Display: "ThinkPad Dock U"},
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("physicalDevices() = %#v, want %#v", got, want)
+		t.Fatalf("mergeDevices() = %#v, want %#v", got, want)
+	}
+}
+
+func TestMergeDevicesUsesDmesgForRepluggedEmptyDisplay(t *testing.T) {
+	dmesg := testDmesg + `uaudio1 detached
+uaudio1 at uhub3 port 4 configuration 1 interface 1 "Generic ThinkPad Dock USB Audio" rev 2.00/0.12 addr 7
+audio2 at uaudio1
+`
+	got := mergeDevices([]Device{{Name: "2", Display: ""}}, parseDmesg(dmesg), true)
+	want := []Device{{Name: "2", Display: "Generic ThinkPad Dock USB Audio"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("mergeDevices(replugged) = %#v, want %#v", got, want)
+	}
+}
+
+func TestMergeDevicesSkipsDetached(t *testing.T) {
+	dmesg := testDmesg + "uaudio1 detached\n"
+	got := mergeDevices([]Device{{Name: "2", Display: "ThinkPad Dock U"}}, parseDmesg(dmesg), true)
+	if len(got) != 0 {
+		t.Fatalf("mergeDevices(detached) = %#v, want empty", got)
 	}
 }
 
 func TestShouldRestoreDevice(t *testing.T) {
-	s := State{Devices: []Device{
+	devices := []Device{
 		{Name: "0", Display: "Internal", Selected: true},
 		{Name: "2", Display: "ThinkPad Dock U"},
-	}}
+	}
 
 	for _, tc := range []struct {
 		name      string
@@ -67,7 +88,7 @@ func TestShouldRestoreDevice(t *testing.T) {
 		{"preferred absent", "3", false},
 		{"no preference", "", false},
 	} {
-		if got := shouldRestoreDevice(s, tc.preferred); got != tc.want {
+		if got := shouldRestoreDevice(devices, tc.preferred); got != tc.want {
 			t.Fatalf("shouldRestoreDevice(%q) = %v, want %v", tc.preferred, got, tc.want)
 		}
 	}
@@ -75,8 +96,9 @@ func TestShouldRestoreDevice(t *testing.T) {
 
 func TestStateChanged(t *testing.T) {
 	base := State{
-		Devices:     []Device{{Name: "0", Display: "Internal", Selected: true}},
-		OutputLevel: 0.5,
+		Devices:      []Device{{Name: "0", Display: "Internal", Selected: true}},
+		OutputLevel:  0.5,
+		VolumeTarget: MasterTarget,
 	}
 
 	same := base
@@ -92,15 +114,22 @@ func TestStateChanged(t *testing.T) {
 	}
 
 	device := base
+	device.Devices = append([]Device(nil), base.Devices...)
 	device.Devices = append(device.Devices, Device{Name: "1", Display: "Dock"})
 	if !stateChanged(base, device) {
 		t.Fatal("device change not detected")
 	}
 
-	active := base
-	active.Apps = []App{{Name: "Firefox", Level: 0.5, Active: true}}
-	if !stateChanged(base, active) {
-		t.Fatal("app activity change not detected")
+	app := base
+	app.Apps = []App{{Name: "firefox", Level: 0.5}}
+	if !stateChanged(base, app) {
+		t.Fatal("app change not detected")
+	}
+
+	target := base
+	target.VolumeTarget = "firefox"
+	if !stateChanged(base, target) {
+		t.Fatal("target change not detected")
 	}
 }
 
@@ -109,7 +138,7 @@ func TestAppNameMatchesSndiod(t *testing.T) {
 		"firefox":                            "firefox",
 		"Firefox":                            "firefox",
 		"mpv-player":                         "mpvplayer",
-		"A_Very_Long_Name_That_Is_Truncated": "averylongnameth",
+		"A_Very_Long_Name_That_Is_Truncated": "averylongna",
 		"123":                                "noname",
 	} {
 		if got := appName(in); got != want {
@@ -118,19 +147,14 @@ func TestAppNameMatchesSndiod(t *testing.T) {
 	}
 }
 
-func TestAppNamesFromFstat(t *testing.T) {
-	out := `USER CMD PID FD MOUNT INUM MODE SZ|DV R/W
-peter sndiod 100 3 /tmp/sndio 12 srwxr-xr-x 0
-peter firefox 4711 9 /tmp/sndio 19 srwxr-xr-x 0
-peter Firefox 4712 9 /tmp/sndio 19 srwxr-xr-x 0
-peter sndioctl 4800 5 /tmp/sndio 19 srwxr-xr-x 0
-`
-	got := appNamesFromFstat(out)
-	if !got["firefox"] {
-		t.Fatalf("fstat names = %#v, want firefox", got)
+func TestProcessNames(t *testing.T) {
+	out := "firefox\nFirefox\nsndioctl\nobhold\nmpv\n"
+	got := processNames(out)
+	if !got["firefox"] || !got["mpv"] {
+		t.Fatalf("processNames = %#v, want firefox and mpv", got)
 	}
-	if len(got) != 1 {
-		t.Fatalf("fstat names = %#v, want only firefox", got)
+	if got["sndioctl"] || got["obhold"] {
+		t.Fatalf("processNames should exclude plumbing: %#v", got)
 	}
 }
 
@@ -143,20 +167,16 @@ func TestSetPhysicalDeviceRejectsUnknown(t *testing.T) {
 
 func TestSetVolumeTarget(t *testing.T) {
 	p := New()
-	p.state.Apps = []App{{Name: "Firefox", Level: 0.5, Active: true}}
+	p.state.Apps = []App{{Name: "firefox", Level: 0.5}}
 	p.state.VolumeTarget = MasterTarget
 
-	if err := p.SetVolumeTarget("Firefox"); err != nil {
-		t.Fatalf("SetVolumeTarget(Firefox): %v", err)
+	if err := p.SetVolumeTarget("firefox"); err != nil {
+		t.Fatalf("SetVolumeTarget(firefox): %v", err)
 	}
-	if got := p.State().VolumeTarget; got != "Firefox" {
-		t.Fatalf("VolumeTarget = %q, want Firefox", got)
+	if got := p.State().VolumeTarget; got != "firefox" {
+		t.Fatalf("VolumeTarget = %q, want firefox", got)
 	}
 
-	p.state.Apps = append(p.state.Apps, App{Name: "Stale", Level: 0.25})
-	if err := p.SetVolumeTarget("Stale"); err == nil {
-		t.Fatal("SetVolumeTarget accepted an inactive app")
-	}
 	if err := p.SetVolumeTarget("NoSuchApp"); err == nil {
 		t.Fatal("SetVolumeTarget accepted an unknown app")
 	}

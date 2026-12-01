@@ -4,12 +4,14 @@
 # The wrapper logs stdout/stderr to ~/.obdesk/key.log.
 # In cwm, 4 is Mod4/Super; M is Meta/Alt. A binding like 4-1 means hold Super
 # while pressing 1; it is not typed in sequence. Reload cwm after merging.
-# These global keys work outside the overlay. While xmenu is open, use its
-# bracketed type-ahead codes shown in the menu (for example o2 then Enter).
+# These global keys work outside the overlay. While xmenu is open, use the
+# arrow keys or Tab to highlight a row and Enter to apply it. In xmenu 4.6.1,
+# digits 1-9 only highlight the nth row and still need Enter.
 bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 
 # One-key physical device switching. Digits switch directly; d cycles.
+# The number is sndiod's device index, not the row number in the menu.
 bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
 bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
 bind-key 4-0   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
@@ -19,7 +21,8 @@ bind-key 4-3   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
 
 # Volume keys follow the target marked in the audio overlay.
 # Remove or replace any old ~/bin/volume bindings; that script can pin volume
-# to snd/0 regardless of the selected output.
+# to snd/0 regardless of the selected output, or run a second handler that
+# makes every key press change the level twice.
 bind-key XF86AudioRaiseVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh volup"
 bind-key XF86AudioLowerVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh voldown"
 bind-key XF86AudioMute        "/absolute/path/to/obdesk/tools/obdesk-key.sh mute"

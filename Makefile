@@ -10,24 +10,35 @@ LDLIBS += -lX11 -lXft -lXrender -lfontconfig
 
 .PHONY: all install clean test
 
-all: obdeskd obctl obhud
+all: obdeskd obctl obhud obhold obwaitwin
 
-obdeskd: $(wildcard cmd/obdeskd/*.go) $(wildcard internal/*/*.go) go.mod
+# Plain globs work in both GNU make and OpenBSD bmake. Avoid $(wildcard):
+# bmake has no such function, which would silently drop the Go prerequisites
+# and leave stale binaries after a pull.
+GOSRC = cmd/*/*.go internal/*/*.go go.mod
+
+obdeskd: $(GOSRC)
 	$(GO) build -o $@ ./cmd/obdeskd
 
-obctl: $(wildcard cmd/obctl/*.go) $(wildcard internal/*/*.go) go.mod
+obctl: $(GOSRC)
 	$(GO) build -o $@ ./cmd/obctl
 
 obhud: hud/obhud.c
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS)
 
+obhold: hud/obhold.c
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) -lsndio
+
+obwaitwin: hud/obwaitwin.c
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS)
+
 install: all
 	mkdir -p $(BINDIR) $(LIBDIR)
 	cp obdeskd obctl $(BINDIR)/
-	cp obhud $(LIBDIR)/
+	cp obhud obhold obwaitwin $(LIBDIR)/
 
 test:
 	$(GO) test ./...
 
 clean:
-	rm -f obdeskd obctl obhud
+	rm -f obdeskd obctl obhud obhold obwaitwin

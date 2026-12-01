@@ -1,19 +1,19 @@
 // Package audio translates sndio controls into a small state model.
 //
-// It deliberately shells out to sndioctl instead of linking libsndio: the
-// supported operations are all exposed by sndioctl, and using a process keeps
-// the Go side cgo-free and easy to cross-compile.
+// It deliberately shells out to sndioctl and ps instead of linking libsndio:
+// the supported operations are all exposed by those tools, and using processes
+// keeps the Go side cgo-free and easy to cross-compile.
 package audio
 
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -25,22 +25,27 @@ import (
 // MasterTarget is the VolumeTarget name for sndiod's output.level control.
 const MasterTarget = "Master"
 
-// Device is one physical audio device exposed as /dev/audioN.
+// ctlNameMax mirrors sndiod's CTL_NAMEMAX. sndiod keeps at most
+// ctlNameMax-1 useful characters in app/NAME.level.
+const ctlNameMax = 12
+
+// maxRestoreTries bounds automatic preferred-device reassertion. A device that
+// keeps drifting must not turn into an endless sndioctl loop.
+const maxRestoreTries = 3
+
+// Device is one output exposed by sndiod's server.device selector.
 type Device struct {
 	Name     string `json:"name"`
 	Display  string `json:"display"`
 	Selected bool   `json:"selected"`
-	Physical bool   `json:"physical"`
 }
 
-// App is one per-application playback volume exposed by sndiod. sndiod keeps
-// app controls after a client exits, so Active distinguishes a live sndio
-// stream from a stale control name.
+// App is one live per-application playback control. sndiod keeps app controls
+// after a client exits, so only controls backed by a running process are
+// included in State.Apps.
 type App struct {
-	Name     string    `json:"name"`
-	Level    float64   `json:"level"`
-	Active   bool      `json:"active"`
-	LastSeen time.Time `json:"last_seen"`
+	Name  string  `json:"name"`
+	Level float64 `json:"level"`
 }
 
 // State is the snapshot consumed by the menu and the HUD.
@@ -48,49 +53,54 @@ type State struct {
 	Devices         []Device          `json:"devices"`
 	OutputLevel     float64           `json:"output_level"`
 	OutputMute      bool              `json:"output_mute"`
-	InputLevel      float64           `json:"input_level"`
-	InputMute       bool              `json:"input_mute"`
 	Apps            []App             `json:"apps"`
-	RecordEnabled   bool              `json:"record_enabled"`
 	VolumeTarget    string            `json:"volume_target"`
 	PreferredDevice string            `json:"preferred_device,omitempty"`
 	Controls        map[string]string `json:"controls"`
-	Raw             []string          `json:"raw"`
 	Err             string            `json:"error,omitempty"`
 	Updated         time.Time         `json:"updated"`
 }
 
 // Provider owns the current audio state and the sndioctl monitor process.
 type Provider struct {
-	mu            sync.RWMutex
-	refreshMu     sync.Mutex
-	state         State
-	onChange      func()
-	stop          chan struct{}
-	closeOnce     sync.Once
-	dmesg         string
-	dmesgLoaded   bool
-	desiredDevice string
-	lastRestore   time.Time
+	mu          sync.RWMutex
+	refreshMu   sync.Mutex
+	writeMu     sync.Mutex
+	state       State
+	onChange    func()
+	stop        chan struct{}
+	closeOnce   sync.Once
+	dmesg       string
+	dmesgAt     time.Time
+	desired     string
+	restore     int
+	lastRestore time.Time
 }
 
-const ctlNameMax = 16
-
 var (
-	appControlRE   = regexp.MustCompile(`^app/([A-Za-z0-9]+)\.level$`)
-	safeValueRE    = regexp.MustCompile(`^[A-Za-z0-9_.:+\-!]+$`)
-	safeControlRE  = regexp.MustCompile(`^[A-Za-z0-9_./\[\]-]+$`)
-	audioAtRE      = regexp.MustCompile(`^audio([0-9]+) at ([A-Za-z0-9]+)`)
-	deviceDescRE   = regexp.MustCompile(`^([A-Za-z0-9]+) at .*"([^"]+)"`)
-	deviceNumberRE = regexp.MustCompile(`^[0-9]+$`)
+	appControlRE  = regexp.MustCompile(`^app/([A-Za-z0-9]+)\.level$`)
+	safeValueRE   = regexp.MustCompile(`^[A-Za-z0-9_.:+\-!]+$`)
+	safeControlRE = regexp.MustCompile(`^[A-Za-z0-9_./\[\]-]+$`)
+	safeDeviceRE  = regexp.MustCompile(`^[0-9]+$`)
+	audioAtRE     = regexp.MustCompile(`^(audio[0-9]+) at ([A-Za-z0-9]+)`)
+	deviceAtRE    = regexp.MustCompile(`^([A-Za-z0-9]+) at .*"([^"]+)"`)
+	detachRE      = regexp.MustCompile(`^([A-Za-z0-9]+):? detached`)
 )
+
+// excludedApps are sndio plumbing controls, not user applications.
+var excludedApps = map[string]bool{
+	"obhold":   true,
+	"sndiod":   true,
+	"sndioctl": true,
+}
 
 // New returns a provider with an empty state.
 func New() *Provider {
 	return &Provider{
 		stop: make(chan struct{}),
 		state: State{
-			Controls: map[string]string{},
+			Controls:     map[string]string{},
+			VolumeTarget: MasterTarget,
 		},
 	}
 }
@@ -103,7 +113,6 @@ func (p *Provider) State() State {
 	s := p.state
 	s.Devices = append([]Device(nil), s.Devices...)
 	s.Apps = append([]App(nil), s.Apps...)
-	s.Raw = append([]string(nil), s.Raw...)
 	if s.Controls != nil {
 		controls := make(map[string]string, len(s.Controls))
 		for k, v := range s.Controls {
@@ -121,7 +130,7 @@ func (p *Provider) SetChangeHook(fn func()) {
 	p.mu.Unlock()
 }
 
-// Close stops the monitor process.
+// Close stops background work.
 func (p *Provider) Close() {
 	p.closeOnce.Do(func() { close(p.stop) })
 }
@@ -137,9 +146,30 @@ func run(args ...string) (string, error) {
 	cmd.Env = append(os.Environ(), "LANG=C", "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", strings.Join(args, " "), err)
+		msg := ""
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			msg = strings.TrimSpace(string(ee.Stderr))
+		}
+		if msg != "" {
+			return string(out), fmt.Errorf("%s: %w: %s", strings.Join(args, " "), err, msg)
+		}
+		return string(out), fmt.Errorf("%s: %w", strings.Join(args, " "), err)
 	}
 	return string(out), nil
+}
+
+// missingControl reports whether a write failed because the control was not
+// present in the short-lived sndiod snapshot. Only those failures are safe to
+// retry: retrying an add would apply the delta twice.
+func missingControl(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such control") ||
+		strings.Contains(msg, "invalid parameter") ||
+		strings.Contains(msg, "can't open control device")
 }
 
 // leading returns the numeric/token part of a sndioctl value, dropping the
@@ -164,30 +194,8 @@ func parseBool(s string) bool {
 	return err == nil && v != 0
 }
 
-// shouldRestoreDevice reports whether sndiod drifted away from the output the
-// user last chose through obdesk. sndiod can migrate the default sub-device
-// back to its first working device after a hotplug or reopen event, even when
-// the preferred device is still present.
-func shouldRestoreDevice(s State, preferred string) bool {
-	if preferred == "" {
-		return false
-	}
-	present := false
-	selected := false
-	for _, d := range s.Devices {
-		if d.Name != preferred {
-			continue
-		}
-		present = true
-		selected = d.Selected
-		break
-	}
-	return present && !selected
-}
-
 // appName mirrors sndiod's opt_mkapp(): keep letters only, lower-case them,
-// and truncate to the sndio control-name limit. That makes a process command
-// name comparable to an app/NAME.level control.
+// and truncate to the sndio control-name limit.
 func appName(who string) string {
 	var b strings.Builder
 	for _, r := range who {
@@ -209,81 +217,39 @@ func appName(who string) string {
 	return b.String()
 }
 
-// sndioSockets lists the Unix sockets sndiod uses for audio streams. sndiod
-// itself and sndioctl hold server/control sockets there too; those are filtered
-// out by command name below.
-func sndioSockets() []string {
-	var paths []string
-	for _, pattern := range []string{"/tmp/sndio/sock*", "/tmp/sndio-*/sock*"} {
-		matches, _ := filepath.Glob(pattern)
-		paths = append(paths, matches...)
-	}
-	return paths
-}
-
-// appNamesFromFstat turns fstat rows into the sanitized names sndiod uses for
-// app controls. fstat columns are USER CMD PID FD ..., so CMD and PID are
-// fields 1 and 2. Header and socket-only rows are ignored by the PID check.
-func appNamesFromFstat(out string) map[string]bool {
-	active := map[string]bool{}
+// processNames turns `ps -axo comm=` output into the sanitized names sndiod
+// would use for app controls. The kernel's p_comm is the executable basename,
+// which is what libsndio passes to sndiod as the program name.
+func processNames(out string) map[string]bool {
+	names := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 4 {
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
-		pid, err := strconv.Atoi(fields[2])
-		if err != nil || pid <= 0 {
+		name := appName(line)
+		if excludedApps[name] {
 			continue
 		}
-		name := appName(fields[1])
-		if name == "" || name == "sndiod" || name == "sndioctl" {
-			continue
-		}
-		active[name] = true
+		names[name] = true
 	}
-	return active
+	return names
 }
 
-// activeAppNames reports which sndiod app controls belong to a process that
-// currently has an audio stream open. sndiod keeps app controls after clients
-// exit, so sndioctl alone cannot tell a live stream from a stale control.
-//
-// No process-name fallback is used: a running Firefox with stopped audio is
-// not an active stream. If fstat cannot read the sockets, the honest answer is
-// that no active app can be identified.
-func activeAppNames() map[string]bool {
-	paths := sndioSockets()
-	if len(paths) == 0 {
-		return map[string]bool{}
-	}
-	fstatArgs := append([]string{"fstat"}, paths...)
-	out, err := run(fstatArgs...)
+func liveAppNames() map[string]bool {
+	out, err := run("ps", "-axo", "comm=")
 	if err != nil {
 		return map[string]bool{}
 	}
-	return appNamesFromFstat(out)
-}
-
-func audioNumber(base string) string {
-	if !strings.HasPrefix(base, "audio") {
-		return ""
-	}
-	n := strings.TrimPrefix(base, "audio")
-	if n == "" {
-		return ""
-	}
-	for _, r := range n {
-		if r < '0' || r > '9' {
-			return ""
-		}
-	}
-	return n
+	return processNames(out)
 }
 
 // parseServerDevices reads sndioctl -d lines such as
 // "server.device=2(ThinkPad Dock U)". The number is sndiod's selector index,
-// which matches the order of -f rsnd/N flags, so it is also the device to pass
-// back to sndioctl when switching.
+// which matches the order of the -f rsnd/N flags, so it is also the value
+// passed back to sndioctl when switching. Entries without a display may still
+// be useful when dmesg knows the hardware, so they are kept here and filtered
+// by mergeDevices.
 func parseServerDevices(dump string) []Device {
 	var devices []Device
 	for _, line := range strings.Split(dump, "\n") {
@@ -298,15 +264,119 @@ func parseServerDevices(dump string) []Device {
 			continue
 		}
 		display := ""
-		if j := strings.Index(rest, "("); j >= 0 && strings.HasSuffix(rest, ")") {
+		if j := strings.LastIndex(rest, "("); j >= 0 && strings.HasSuffix(rest, ")") {
 			display = rest[j+1 : len(rest)-1]
 		}
-		devices = append(devices, Device{
-			Name:     name,
-			Display:  display,
-			Physical: true,
-		})
+		devices = append(devices, Device{Name: name, Display: display})
 	}
+	return devices
+}
+
+// dmesgInfo records the last attach/detach state seen in dmesg. sndiod only
+// opens a configured device when it is needed, so a device that was unplugged
+// and plugged back in can still have an empty server.device display. dmesg is
+// the independent signal that the hardware is present again.
+type dmesgInfo struct {
+	attachLine   map[string]int
+	detachLine   map[string]int
+	parent       map[string]string
+	parentAttach map[string]int
+	parentDetach map[string]int
+	desc         map[string]string
+}
+
+func newDmesgInfo() dmesgInfo {
+	return dmesgInfo{
+		attachLine:   map[string]int{},
+		detachLine:   map[string]int{},
+		parent:       map[string]string{},
+		parentAttach: map[string]int{},
+		parentDetach: map[string]int{},
+		desc:         map[string]string{},
+	}
+}
+
+func parseDmesg(out string) dmesgInfo {
+	d := newDmesgInfo()
+	for i, raw := range strings.Split(out, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if m := deviceAtRE.FindStringSubmatch(line); m != nil {
+			d.desc[m[1]] = m[2]
+			d.parentAttach[m[1]] = i
+		}
+		if m := audioAtRE.FindStringSubmatch(line); m != nil {
+			d.attachLine[m[1]] = i
+			d.parent[m[1]] = m[2]
+		}
+		if m := detachRE.FindStringSubmatch(line); m != nil {
+			name := m[1]
+			if strings.HasPrefix(name, "audio") {
+				d.detachLine[name] = i
+			} else {
+				d.parentDetach[name] = i
+			}
+		}
+	}
+	return d
+}
+
+// attached reports whether dmesg knows this audio index and whether its last
+// state is attached.
+func (d dmesgInfo) attached(name string) (known, present bool) {
+	at, ok := d.attachLine["audio"+name]
+	if !ok {
+		return false, false
+	}
+	if det, ok := d.detachLine["audio"+name]; ok && det > at {
+		return true, false
+	}
+	if parent := d.parent["audio"+name]; parent != "" {
+		if det, ok := d.parentDetach[parent]; ok && det > at {
+			return true, false
+		}
+	}
+	return true, true
+}
+
+func (d dmesgInfo) deviceName(name string) string {
+	parent := d.parent["audio"+name]
+	if parent == "" {
+		parent = "audio" + name
+	}
+	if desc := d.desc[parent]; desc != "" {
+		return desc
+	}
+	if parent != "audio"+name {
+		return parent
+	}
+	return "audio" + name
+}
+
+// mergeDevices keeps only devices that are actually present. sndiod supplies
+// the exact name it reports; dmesg fills the gap for hardware that sndiod has
+// not opened yet and removes nodes that were unplugged.
+func mergeDevices(parsed []Device, dmesg dmesgInfo, dmesgOK bool) []Device {
+	devices := make([]Device, 0, len(parsed))
+	for _, d := range parsed {
+		known, present := dmesg.attached(d.Name)
+		if dmesgOK && known && !present {
+			continue
+		}
+		if d.Display == "" {
+			if !dmesgOK || !known || !present {
+				continue
+			}
+			d.Display = dmesg.deviceName(d.Name)
+		}
+		if d.Display == "" {
+			continue
+		}
+		devices = append(devices, d)
+	}
+	sort.Slice(devices, func(i, j int) bool { return numericLess(devices[i].Name, devices[j].Name) })
 	return devices
 }
 
@@ -319,162 +389,57 @@ func numericLess(a, b string) bool {
 	return a < b
 }
 
-// physicalDevices lists attached /dev/audioN devices. When dmesg is readable
-// it is used to drop stale device nodes and to use the reported labels.
-func physicalDevices(selected, dmesg string, paths []string) []Device {
-	present := map[string]bool{}
-	for _, path := range paths {
-		if n := audioNumber(filepath.Base(path)); n != "" {
-			present[n] = true
-		}
+// shouldRestoreDevice reports whether sndiod drifted away from the output the
+// user last chose through obdesk.
+func shouldRestoreDevice(devices []Device, preferred string) bool {
+	if preferred == "" {
+		return false
 	}
-
-	descriptions := map[string]string{}
-	parents := map[string]string{}
-	for _, line := range strings.Split(dmesg, "\n") {
-		line = strings.TrimSpace(line)
-		if m := deviceDescRE.FindStringSubmatch(line); m != nil {
-			descriptions[m[1]] = m[2]
+	present := false
+	selected := false
+	for _, d := range devices {
+		if d.Name != preferred {
+			continue
 		}
+		present = true
+		selected = d.Selected
+		break
 	}
-	for _, line := range strings.Split(dmesg, "\n") {
-		line = strings.TrimSpace(line)
-		if m := audioAtRE.FindStringSubmatch(line); m != nil {
-			parents[m[1]] = m[2]
-		}
-	}
-
-	numbers := make([]string, 0, len(present))
-	if len(parents) > 0 {
-		for n := range parents {
-			if present[n] {
-				numbers = append(numbers, n)
-			}
-		}
-	} else {
-		for n := range present {
-			numbers = append(numbers, n)
-		}
-	}
-	sort.Slice(numbers, func(i, j int) bool { return numericLess(numbers[i], numbers[j]) })
-
-	devices := make([]Device, 0, len(numbers))
-	for _, n := range numbers {
-		parent := parents[n]
-		display := descriptions[parent]
-		if display == "" {
-			display = parent
-		}
-		if display == "" {
-			display = "audio" + n
-		}
-		devices = append(devices, Device{
-			Name:     n,
-			Display:  display,
-			Selected: n == selected,
-			Physical: true,
-		})
-	}
-	return devices
+	return present && !selected
 }
 
-// SetPhysicalDevice switches sndiod's current device without restarting it, so
-// running programs keep their connection and volume keys follow the new output.
-func (p *Provider) SetPhysicalDevice(name string) error {
-	if !deviceNumberRE.MatchString(name) {
-		return fmt.Errorf("invalid device %q", name)
-	}
-	found := false
-	for _, d := range p.State().Devices {
-		if d.Name == name && d.Physical {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return fmt.Errorf("unknown device %q", name)
-	}
-
-	previous := p.preferredDevice()
-	p.setPreferredDevice(name)
-	if _, err := run("sndioctl", "-q", "server.device="+name); err != nil {
-		p.setPreferredDevice(previous)
-		return err
-	}
-	return p.Refresh()
-}
-
-// CycleDevice selects the next or previous physical device. It wraps around so
-// a single cwm binding can move through every output.
-func (p *Provider) CycleDevice(delta int) error {
-	s := p.State()
-	if len(s.Devices) == 0 {
-		return fmt.Errorf("no output devices discovered")
-	}
-	index := -1
-	for i, d := range s.Devices {
-		if d.Selected {
-			index = i
-			break
-		}
-	}
-	if index < 0 {
-		index = 0
-	}
-	next := (index + delta) % len(s.Devices)
-	if next < 0 {
-		next += len(s.Devices)
-	}
-	return p.SetPhysicalDevice(s.Devices[next].Name)
-}
-
-// SetVolumeTarget chooses what the volume keys control: MasterTarget or one
-// of the application controls currently reported by sndiod.
-func (p *Provider) SetVolumeTarget(target string) error {
-	target = strings.TrimSpace(target)
-	if target == "" {
-		target = MasterTarget
-	}
-	if target != MasterTarget {
-		found := false
-		for _, app := range p.State().Apps {
-			if app.Name == target && app.Active {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return fmt.Errorf("unknown or inactive volume target %q", target)
-		}
-	}
-
-	p.mu.Lock()
-	changed := p.state.VolumeTarget != target
-	p.state.VolumeTarget = target
-	p.mu.Unlock()
-
-	if changed {
-		p.notify()
-	}
-	return nil
-}
-
-// preferredDevice returns the output last chosen through obdesk.
 func (p *Provider) preferredDevice() string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return p.desiredDevice
+	return p.desired
 }
 
-// setPreferredDevice records an explicit obdesk device choice.
 func (p *Provider) setPreferredDevice(name string) {
 	p.mu.Lock()
-	p.desiredDevice = name
+	p.desired = name
+	p.restore = 0
 	p.mu.Unlock()
 }
 
-// logRestore reports an automatic correction at most once every 30 seconds so
-// a persistently failing device does not fill the daemon log.
+func (p *Provider) resetRestore() {
+	p.mu.Lock()
+	p.restore = 0
+	p.mu.Unlock()
+}
+
+// claimRestore increments the attempt counter when another automatic reassert
+// is allowed.
+func (p *Provider) claimRestore() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.restore >= maxRestoreTries {
+		return false
+	}
+	p.restore++
+	return true
+}
+
+// logRestore reports an automatic correction at most once every 30 seconds.
 func (p *Provider) logRestore(name string) {
 	now := time.Now()
 	p.mu.Lock()
@@ -488,21 +453,31 @@ func (p *Provider) logRestore(name string) {
 	}
 }
 
-// notify runs the change hook with a fresh snapshot.
-func (p *Provider) notify() {
+// dmesgText returns dmesg, re-reading it at most every five seconds so hotplug
+// changes are noticed without running dmesg on every control refresh.
+func (p *Provider) dmesgText() (string, bool) {
 	p.mu.RLock()
-	hook := p.onChange
+	text, at := p.dmesg, p.dmesgAt
 	p.mu.RUnlock()
-	if hook != nil {
-		hook()
+	if !at.IsZero() && time.Since(at) < 5*time.Second {
+		return text, text != ""
 	}
+	out, err := run("dmesg")
+	p.mu.Lock()
+	if err != nil {
+		p.dmesg, p.dmesgAt = "", time.Now()
+	} else {
+		p.dmesg, p.dmesgAt = out, time.Now()
+	}
+	p.mu.Unlock()
+	return out, err == nil
 }
 
 // stateChanged reports whether a refresh produced anything the HUD cares
 // about. Polling for hotplug must not keep the HUD permanently visible.
 func stateChanged(a, b State) bool {
 	if a.Err != b.Err || a.OutputLevel != b.OutputLevel || a.OutputMute != b.OutputMute ||
-		a.VolumeTarget != b.VolumeTarget || a.RecordEnabled != b.RecordEnabled ||
+		a.VolumeTarget != b.VolumeTarget ||
 		len(a.Devices) != len(b.Devices) || len(a.Apps) != len(b.Apps) {
 		return true
 	}
@@ -512,38 +487,34 @@ func stateChanged(a, b State) bool {
 		}
 	}
 	for i := range a.Apps {
-		if a.Apps[i].Name != b.Apps[i].Name || a.Apps[i].Level != b.Apps[i].Level ||
-			a.Apps[i].Active != b.Apps[i].Active {
+		if a.Apps[i] != b.Apps[i] {
 			return true
 		}
 	}
 	return false
 }
 
-// Refresh reads a fresh snapshot from sndioctl.
+// Refresh reads a fresh snapshot from sndioctl and the process table.
 func (p *Provider) Refresh() error {
 	p.refreshMu.Lock()
 	defer p.refreshMu.Unlock()
 
 	before := p.State()
-	raw, err := run("sndioctl")
+	raw, err := run("sndioctl", "-f", "snd/default")
 	if err != nil {
 		p.setErr(err.Error())
 		return err
 	}
-	dump, _ := run("sndioctl", "-d")
-	rec, recErr := run("sysctl", "-n", "kern.audio.record")
-	activeApps := activeAppNames()
-
-	previousSeen := map[string]time.Time{}
-	for _, app := range before.Apps {
-		previousSeen[app.Name] = app.LastSeen
-	}
+	dump, _ := run("sndioctl", "-d", "-f", "snd/default")
+	dmesgText, dmesgOK := p.dmesgText()
+	active := liveAppNames()
 
 	s := State{
-		Controls:      map[string]string{},
-		Updated:       time.Now(),
-		RecordEnabled: recErr == nil && strings.TrimSpace(rec) == "1",
+		Controls:     map[string]string{},
+		Updated:      time.Now(),
+		Devices:      []Device{},
+		Apps:         []App{},
+		VolumeTarget: before.VolumeTarget,
 	}
 
 	for _, line := range strings.Split(raw, "\n") {
@@ -551,7 +522,6 @@ func (p *Provider) Refresh() error {
 		if line == "" {
 			continue
 		}
-		s.Raw = append(s.Raw, line)
 		name, value, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
@@ -566,49 +536,22 @@ func (p *Provider) Refresh() error {
 			}
 		case "output.mute":
 			s.OutputMute = parseBool(value)
-		case "input.level":
-			if v, ok := parseFloat(value); ok {
-				s.InputLevel = v
-			}
-		case "input.mute":
-			s.InputMute = parseBool(value)
 		}
 
 		if m := appControlRE.FindStringSubmatch(name); m != nil {
+			app := m[1]
+			if excludedApps[app] || !active[app] {
+				continue
+			}
 			v, ok := parseFloat(value)
 			if !ok {
 				continue
 			}
-			seen := previousSeen[m[1]]
-			if seen.IsZero() {
-				seen = s.Updated
-			}
-			s.Apps = append(s.Apps, App{
-				Name:     m[1],
-				Level:    v,
-				Active:   activeApps[m[1]],
-				LastSeen: seen,
-			})
+			s.Apps = append(s.Apps, App{Name: app, Level: v})
 		}
 	}
 
-	s.Devices = parseServerDevices(dump)
-	if len(s.Devices) == 0 {
-		// sndiod was not started with multiple -f devices yet. The nodes still
-		// give us a useful list, but switching needs tools/setup-sndiod.sh.
-		// dmesg does not change during a session, so read it once only.
-		p.mu.RLock()
-		dmesg, loaded := p.dmesg, p.dmesgLoaded
-		p.mu.RUnlock()
-		if !loaded {
-			dmesg, _ = run("dmesg")
-			p.mu.Lock()
-			p.dmesg, p.dmesgLoaded = dmesg, true
-			p.mu.Unlock()
-		}
-		paths, _ := filepath.Glob("/dev/audio[0-9]*")
-		s.Devices = physicalDevices("", dmesg, paths)
-	}
+	s.Devices = mergeDevices(parseServerDevices(dump), parseDmesg(dmesgText), dmesgOK)
 	selected := leading(s.Controls["server.device"])
 	for i := range s.Devices {
 		s.Devices[i].Selected = s.Devices[i].Name == selected
@@ -616,49 +559,41 @@ func (p *Provider) Refresh() error {
 
 	preferred := p.preferredDevice()
 	if preferred == "" {
-		// The first snapshot establishes the baseline. Later changes are only
-		// recorded when they come through SetPhysicalDevice.
-		for _, d := range s.Devices {
-			if d.Selected {
-				preferred = d.Name
-				p.setPreferredDevice(preferred)
-				break
+		if selected != "" {
+			preferred = selected
+			p.setPreferredDevice(preferred)
+		}
+	} else if shouldRestoreDevice(s.Devices, preferred) {
+		if p.claimRestore() {
+			p.writeMu.Lock()
+			_, err := run("sndioctl", "-q", "-f", "snd/default", "server.device="+preferred)
+			p.writeMu.Unlock()
+			if err == nil {
+				for i := range s.Devices {
+					s.Devices[i].Selected = s.Devices[i].Name == preferred
+				}
+				p.logRestore(preferred)
 			}
 		}
+	} else {
+		p.resetRestore()
 	}
 	s.PreferredDevice = preferred
-	if shouldRestoreDevice(s, preferred) {
-		if _, err := run("sndioctl", "-q", "server.device="+preferred); err == nil {
-			for i := range s.Devices {
-				s.Devices[i].Selected = s.Devices[i].Name == preferred
-			}
-			p.logRestore(preferred)
-		}
-	}
 
-	sort.Slice(s.Apps, func(i, j int) bool {
-		if s.Apps[i].Active != s.Apps[j].Active {
-			return s.Apps[i].Active
-		}
-		if s.Apps[i].Level == s.Apps[j].Level {
-			return s.Apps[i].Name < s.Apps[j].Name
-		}
-		return s.Apps[i].Level > s.Apps[j].Level
-	})
+	sort.Slice(s.Apps, func(i, j int) bool { return s.Apps[i].Name < s.Apps[j].Name })
 
-	s.VolumeTarget = before.VolumeTarget
 	if s.VolumeTarget == "" {
 		s.VolumeTarget = MasterTarget
 	}
 	if s.VolumeTarget != MasterTarget {
-		stillActive := false
+		stillLive := false
 		for _, app := range s.Apps {
-			if app.Name == s.VolumeTarget && app.Active {
-				stillActive = true
+			if app.Name == s.VolumeTarget {
+				stillLive = true
 				break
 			}
 		}
-		if !stillActive {
+		if !stillLive {
 			// A stopped app must not keep the volume keys pointed at a
 			// stale sndiod control. Fall back to master/current output.
 			s.VolumeTarget = MasterTarget
@@ -679,15 +614,18 @@ func (p *Provider) Refresh() error {
 
 func (p *Provider) setErr(msg string) {
 	p.mu.Lock()
+	old := p.state.Err
 	p.state.Err = msg
 	p.state.Updated = time.Now()
+	hook := p.onChange
 	p.mu.Unlock()
+	if old != msg && hook != nil {
+		hook()
+	}
 }
 
-// Watch starts sndioctl -m and refreshes the snapshot on changes.
+// Watch starts the sndioctl monitor and a slow hotplug poll.
 func (p *Provider) Watch() {
-	// sndioctl -m reports control changes, not hotplug. Poll slowly so new or
-	// removed devices show up without restarting the daemon.
 	go func() {
 		ticker := time.NewTicker(2 * time.Second)
 		defer ticker.Stop()
@@ -709,7 +647,7 @@ func (p *Provider) Watch() {
 			default:
 			}
 
-			cmd := exec.Command("sndioctl", "-m")
+			cmd := exec.Command("sndioctl", "-f", "snd/default", "-m")
 			cmd.Env = append(os.Environ(), "LANG=C", "LC_ALL=C")
 			cmd.Stderr = io.Discard
 			pipe, err := cmd.StdoutPipe()
@@ -789,6 +727,88 @@ func (p *Provider) validControl(name string) bool {
 	return ok
 }
 
+// SetPhysicalDevice switches sndiod's current device without restarting it, so
+// running programs keep their connection and volume keys follow the new output.
+func (p *Provider) SetPhysicalDevice(name string) error {
+	if !safeDeviceRE.MatchString(name) {
+		return fmt.Errorf("invalid device %q", name)
+	}
+	found := false
+	for _, d := range p.State().Devices {
+		if d.Name == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("unknown device %q", name)
+	}
+
+	p.writeMu.Lock()
+	_, err := run("sndioctl", "-q", "-f", "snd/default", "server.device="+name)
+	p.writeMu.Unlock()
+	if err != nil {
+		return err
+	}
+	p.setPreferredDevice(name)
+	return p.Refresh()
+}
+
+// CycleDevice selects the next or previous device and wraps around.
+func (p *Provider) CycleDevice(delta int) error {
+	s := p.State()
+	if len(s.Devices) == 0 {
+		return fmt.Errorf("no output devices discovered")
+	}
+	index := -1
+	for i, d := range s.Devices {
+		if d.Selected {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		index = 0
+	}
+	next := (index + delta) % len(s.Devices)
+	if next < 0 {
+		next += len(s.Devices)
+	}
+	return p.SetPhysicalDevice(s.Devices[next].Name)
+}
+
+// SetVolumeTarget chooses what the volume keys control: MasterTarget or one
+// of the applications that are currently playing.
+func (p *Provider) SetVolumeTarget(target string) error {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		target = MasterTarget
+	}
+	if target != MasterTarget {
+		found := false
+		for _, app := range p.State().Apps {
+			if app.Name == target {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("unknown or inactive volume target %q", target)
+		}
+	}
+
+	p.mu.Lock()
+	changed := p.state.VolumeTarget != target
+	p.state.VolumeTarget = target
+	hook := p.onChange
+	p.mu.Unlock()
+
+	if changed && hook != nil {
+		hook()
+	}
+	return nil
+}
+
 // Apply performs a semantic menu action.
 func (p *Provider) Apply(action string) error {
 	if action == "" || action == "none" || action == "act:none" {
@@ -844,21 +864,20 @@ func (p *Provider) Apply(action string) error {
 			return fmt.Errorf("invalid volume action %q", action)
 		}
 		control, value = targetControl(), parts[1]
+	case "master":
+		// The Master section always changes the output control, even when
+		// the volume keys are currently following an application target.
+		if len(parts) != 2 {
+			return fmt.Errorf("invalid master action %q", action)
+		}
+		control, value = "output.level", parts[1]
 	case "mute":
 		control, value = "output.mute", "!"
-	case "input":
-		if len(parts) != 2 {
-			return fmt.Errorf("invalid input action %q", action)
-		}
-		control, value = "input.level", parts[1]
-	case "inputmute":
-		control, value = "input.mute", "!"
 	case "app":
 		if len(parts) != 3 {
 			return fmt.Errorf("invalid app action %q", action)
 		}
-		// A one-off adjustment must work for idle controls too. Only an
-		// explicit act:target:app action changes the volume-key target.
+		// A one-off adjustment must work without changing the target.
 		control = "app/" + parts[1] + ".level"
 		value = parts[2]
 	default:
@@ -869,16 +888,38 @@ func (p *Provider) Apply(action string) error {
 }
 
 // Set applies a raw sndioctl control change after validating the control name
-// against the last discovered snapshot.
+// against the last discovered snapshot. Writes are serialized, and a missing
+// control is retried once after a refresh; an add is never applied twice.
 func (p *Provider) Set(control, value string) error {
-	if !p.validControl(control) {
-		return fmt.Errorf("no such control %q", control)
+	if !safeControlRE.MatchString(control) {
+		return fmt.Errorf("invalid control %q", control)
 	}
 	if !safeValueRE.MatchString(value) {
 		return fmt.Errorf("invalid value %q", value)
 	}
 
-	if _, err := run("sndioctl", "-q", control+"="+value); err != nil {
+	// The snapshot can be one monitor tick behind: an app may have just
+	// created its control, or sndiod may have rebuilt the set after a device
+	// change. Refresh once before rejecting a control.
+	if !p.validControl(control) {
+		_ = p.Refresh()
+		if !p.validControl(control) {
+			return fmt.Errorf("no such control %q", control)
+		}
+	}
+
+	p.writeMu.Lock()
+	_, err := run("sndioctl", "-q", "-f", "snd/default", control+"="+value)
+	p.writeMu.Unlock()
+	if err != nil && missingControl(err) {
+		_ = p.Refresh()
+		if p.validControl(control) {
+			p.writeMu.Lock()
+			_, err = run("sndioctl", "-q", "-f", "snd/default", control+"="+value)
+			p.writeMu.Unlock()
+		}
+	}
+	if err != nil {
 		return err
 	}
 	return p.Refresh()

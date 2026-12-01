@@ -1,5 +1,7 @@
 /obdeskd
 /obctl
 /obhud
+/obhold
+/obwaitwin
 *.out
 obdesk-probe.txt

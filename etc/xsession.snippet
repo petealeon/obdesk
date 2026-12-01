@@ -1,8 +1,6 @@
 # obdesk daemon autostart. Merge into ~/.xsession before `exec cwm`.
-# Replace the old block that uses $HOME/dev/obdeskd and merges the deleted
-# etc/Xresources.snippet. A stale directory leaves no daemon, and a missing
-# xrdb -merge leaves xmenu and obhud with their default theme.
-# Set OBDESK_DIR to the current checkout directory containing obdeskd.
+# Set OBDESK_DIR to the checkout containing obdeskd, obhud, obhold, and
+# obwaitwin, or run `make install` and start ~/.local/bin/obdeskd instead.
 # ~/.Xresources is the single theme source for cwm menus, xmenu, and obhud.
 [ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
 OBDESK_DIR="$HOME/obdesk"

@@ -27,10 +27,34 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 	echo "== obdesk ipc =="
 	if [ -x "$repo/obctl" ]; then
 		"$repo/obctl" ping 2>&1 || echo "obctl ping failed"
-		"$repo/obctl" state 2>&1 | sed -n '1,80p' || true
+		"$repo/obctl" state 2>&1 | sed -n '1,120p' || true
+		"$repo/obctl" notices 2>&1 || true
 	else
 		echo "obctl not built at $repo/obctl"
 	fi
+	echo
+	echo "== obdesk processes =="
+	ps -axo pid=,ppid=,comm= | grep -E '(obdeskd|obhud|obhold|obwaitwin)$' ||
+		echo "no obdesk processes"
+	echo "-- helpers"
+	ls -l "$repo/obhud" "$repo/obhold" "$repo/obwaitwin" 2>&1 || true
+	echo
+	echo "== launch watch list =="
+	if [ -r "$HOME/.obdesk/apps" ]; then
+		echo "-- ~/.obdesk/apps"
+		sed -n '1,80p' "$HOME/.obdesk/apps" 2>&1
+	else
+		echo "no ~/.obdesk/apps; using built-in defaults"
+	fi
+	echo "-- watched applications currently running"
+	ps -axo comm= | sort -u |
+		grep -iE 'firefox|thunderbird|chrome|chromium|soffice|gimp|inkscape|mpv|vlc|signal|krita|obs' ||
+		echo "none"
+	echo
+	echo "== sndiod live controls =="
+	sndioctl -f snd/default 2>&1 |
+		grep -E '^(server\.device|output\.|app/)' ||
+		echo "no selected controls"
 	echo
 	echo "== obdesk socket =="
 	ls -la "$HOME/.obdesk" 2>&1 || echo "no $HOME/.obdesk"
@@ -57,6 +81,14 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 	echo
 	echo "== sndioctl -d =="
 	sndioctl -d 2>&1 || echo "sndioctl -d failed"
+	echo
+	echo "== sndioctl per configured device =="
+	for n in 0 1 2 3; do
+		echo "-- snd/$n"
+		sndioctl -f "snd/$n" -d 2>&1 |
+			grep -E 'server\.device|output\.level' ||
+			echo "unavailable"
+	done
 	echo
 	echo "== sndioctl -i =="
 	sndioctl -i 2>&1 || echo "sndioctl -i failed"

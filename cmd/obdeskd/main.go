@@ -16,62 +16,103 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"obdesk/internal/audio"
 	"obdesk/internal/ipc"
+	"obdesk/internal/launch"
 	"obdesk/internal/ui"
 )
 
+type hudMode int
+
+const (
+	hudOff hudMode = iota
+	hudTransient
+	hudPersistent
+	hudNotice
+)
+
+const (
+	transientMS = 2000
+	noticeFlash = 2 * time.Second
+	obholdRetry = 2 * time.Second
+)
+
+// HUD owns the obhud process. Its mode decides why it is visible:
+//
+//   - transient: a volume or device adjustment, hides after two seconds;
+//   - persistent: the user toggled it on, stays until toggled off;
+//   - notice: started only for a launch indicator, closes when notices clear.
+//
+// A persistent HUD and a volume flash keep their existing mode when a launch
+// notice appears. Toggling the HUD off while a notice is pending suppresses
+// the notice line until the notice clears.
 type HUD struct {
-	mu        sync.Mutex
-	enabled   bool
-	transient bool
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
+	mu         sync.Mutex
+	mode       hudMode
+	cmd        *exec.Cmd
+	stdin      io.WriteCloser
+	suppressed bool
+	lastAdjust time.Time
+	hideAt     time.Time
+	hideTimer  *time.Timer
+	state      func() audio.State
+	notices    func() []launch.Notice
 }
 
-func findHUD() (string, error) {
+// NewHUD returns a HUD whose frames come from state. The caller wires notices
+// after constructing the launch watcher.
+func NewHUD(state func() audio.State) *HUD {
+	return &HUD{state: state}
+}
+
+func findHelper(name, env string) (string, error) {
 	var candidates []string
-	if v := os.Getenv("OBDESK_HUD"); v != "" {
+	if v := os.Getenv(env); v != "" {
 		candidates = append(candidates, v)
 	}
 	if exe, err := os.Executable(); err == nil {
-		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "obhud"))
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), name))
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		candidates = append(candidates,
-			filepath.Join(home, "obdesk", "obhud"),
-			filepath.Join(home, ".local", "libexec", "obdesk", "obhud"),
+			filepath.Join(home, ".local", "libexec", "obdesk", name),
+			filepath.Join(home, "obdesk", name),
 		)
 	}
-	candidates = append(candidates, "./hud/obhud")
+	candidates = append(candidates, "./"+name, "./hud/"+name)
 
 	for _, c := range candidates {
 		if st, err := os.Stat(c); err == nil && !st.IsDir() {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("obhud not found (set OBDESK_HUD)")
+	return "", fmt.Errorf("%s not found (set %s)", name, env)
 }
 
-func (h *HUD) write(s audio.State) error {
+func (h *HUD) writeLocked() error {
 	if h.stdin == nil {
 		return fmt.Errorf("hud not running")
 	}
-	_, err := io.WriteString(h.stdin, ui.HUD(s))
+	extra := ""
+	if !h.suppressed && h.notices != nil {
+		extra = launch.Format(h.notices(), time.Now())
+	}
+	_, err := io.WriteString(h.stdin, ui.HUD(h.state(), extra))
 	return err
 }
 
 // startLocked starts obhud. Transient instances hide two seconds after the
-// last frame; persistent instances stay up until toggled off.
-func (h *HUD) startLocked(p *audio.Provider, transient bool) error {
-	path, err := findHUD()
+// last frame; persistent and notice instances stay up until stopped.
+func (h *HUD) startLocked(mode hudMode) error {
+	path, err := findHelper("obhud", "OBDESK_HUD")
 	if err != nil {
 		return err
 	}
 	args := []string{}
-	if transient {
-		args = append(args, "-t", "2000")
+	if mode == hudTransient {
+		args = append(args, "-t", fmt.Sprint(transientMS))
 	}
 	cmd := exec.Command(path, args...)
 	cmd.Env = os.Environ()
@@ -85,67 +126,182 @@ func (h *HUD) startLocked(p *audio.Provider, transient bool) error {
 		return err
 	}
 
-	h.enabled = true
-	h.transient = transient
+	h.mode = mode
 	h.cmd = cmd
 	h.stdin = stdin
-	if err := h.write(p.State()); err != nil {
+	if err := h.writeLocked(); err != nil {
 		h.stopLocked()
 		return err
 	}
 	return nil
 }
 
-// Toggle switches between a persistent HUD and no HUD. A transient volume
-// flash is promoted to a persistent HUD rather than ignored.
-func (h *HUD) Toggle(p *audio.Provider) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-
-	if !h.enabled {
-		return h.startLocked(p, false)
-	}
-	if !h.transient {
-		h.stopLocked()
+func (h *HUD) noticesLocked() []launch.Notice {
+	if h.notices == nil {
 		return nil
 	}
-	h.stopLocked()
-	return h.startLocked(p, false)
+	return h.notices()
 }
 
-// Flash shows the HUD for two seconds after a volume or device adjustment,
-// starting it if needed and resetting the timer if it is already visible.
-func (h *HUD) Flash(p *audio.Provider) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *HUD) scheduleHideLocked(at time.Time) {
+	if h.hideTimer != nil {
+		h.hideTimer.Stop()
+	}
+	h.hideAt = at
+	wait := time.Until(at)
+	if wait < 0 {
+		wait = 0
+	}
+	h.hideTimer = time.AfterFunc(wait, h.RefreshNotices)
+}
 
-	if !h.enabled {
-		if err := h.startLocked(p, true); err != nil {
-			log.Printf("obdeskd: start hud: %v", err)
+// refreshLocked reconciles the HUD mode with the current notices and timers.
+func (h *HUD) refreshLocked() {
+	notices := h.noticesLocked()
+	if h.suppressed {
+		if len(notices) == 0 {
+			h.suppressed = false
+		} else {
+			return
 		}
-		return
 	}
-	if err := h.write(p.State()); err != nil {
+	ready := launch.AnyReady(notices, time.Now())
+
+	switch h.mode {
+	case hudOff:
+		if ready {
+			if err := h.startLocked(hudNotice); err != nil {
+				log.Printf("obdeskd: start hud for launch: %v", err)
+			}
+		}
+	case hudTransient:
+		visible := time.Since(h.lastAdjust) < transientMS*time.Millisecond
+		if visible {
+			if err := h.writeLocked(); err != nil {
+				h.stopLocked()
+			}
+			return
+		}
+		if ready {
+			h.stopLocked()
+			if err := h.startLocked(hudNotice); err != nil {
+				log.Printf("obdeskd: start hud for launch: %v", err)
+			}
+		}
+	case hudPersistent:
+		if err := h.writeLocked(); err != nil {
+			h.stopLocked()
+		}
+	case hudNotice:
+		if len(notices) > 0 {
+			if err := h.writeLocked(); err != nil {
+				h.stopLocked()
+			}
+			return
+		}
+		if h.hideAt.After(time.Now()) {
+			if err := h.writeLocked(); err != nil {
+				h.stopLocked()
+			}
+			return
+		}
 		h.stopLocked()
 	}
 }
 
-// Update refreshes a persistent HUD. A transient HUD is left alone: writing a
-// frame to a hidden obhud would map it again, so background polling or an app
-// stopping would look like a fresh volume adjustment. Flash handles writes for
-// transient instances.
-func (h *HUD) Update(s audio.State) {
+// Toggle switches between a persistent HUD and no HUD. A transient instance is
+// promoted. A notice-only instance is dismissed like any other visible HUD;
+// toggling off while a launch is pending suppresses the notice until it clears.
+func (h *HUD) Toggle() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.enabled || h.transient {
-		return
-	}
-	if err := h.write(s); err != nil {
+
+	switch h.mode {
+	case hudOff:
+		h.suppressed = false
+		return h.startLocked(hudPersistent)
+	case hudPersistent:
+		notices := h.noticesLocked()
 		h.stopLocked()
+		if len(notices) > 0 {
+			h.suppressed = true
+		}
+		return nil
+	case hudNotice:
+		notices := h.noticesLocked()
+		h.stopLocked()
+		if len(notices) > 0 {
+			h.suppressed = true
+		}
+		return nil
+	default: // hudTransient
+		h.stopLocked()
+		h.suppressed = false
+		return h.startLocked(hudPersistent)
 	}
+}
+
+// Flash shows the HUD for a volume or device adjustment.
+func (h *HUD) Flash() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	now := time.Now()
+	h.lastAdjust = now
+	switch h.mode {
+	case hudOff:
+		if err := h.startLocked(hudTransient); err != nil {
+			log.Printf("obdeskd: start hud: %v", err)
+			return
+		}
+		// At the end of a normal flash, give a pending launch notice a
+		// chance to take over instead of disappearing with the timer.
+		h.scheduleHideLocked(now.Add(transientMS * time.Millisecond))
+	case hudTransient:
+		h.scheduleHideLocked(now.Add(transientMS * time.Millisecond))
+		if err := h.writeLocked(); err != nil {
+			h.stopLocked()
+		}
+	case hudPersistent:
+		if err := h.writeLocked(); err != nil {
+			h.stopLocked()
+		}
+	case hudNotice:
+		h.scheduleHideLocked(now.Add(noticeFlash))
+		if err := h.writeLocked(); err != nil {
+			h.stopLocked()
+		}
+	}
+}
+
+// Update refreshes a persistent or notice HUD. A transient HUD is left alone:
+// writing a frame to a hidden obhud would map it again, so background polling
+// would look like a fresh adjustment. Flash handles transient writes.
+func (h *HUD) Update() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch h.mode {
+	case hudPersistent, hudNotice:
+		if err := h.writeLocked(); err != nil {
+			h.stopLocked()
+		}
+	}
+}
+
+// RefreshNotices is called when a launch notice appears, clears, or finishes
+// its debounce.
+func (h *HUD) RefreshNotices() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.refreshLocked()
 }
 
 func (h *HUD) stopLocked() {
+	if h.hideTimer != nil {
+		h.hideTimer.Stop()
+		h.hideTimer = nil
+	}
+	h.hideAt = time.Time{}
 	if h.stdin != nil {
 		_ = h.stdin.Close()
 		h.stdin = nil
@@ -155,14 +311,82 @@ func (h *HUD) stopLocked() {
 		_ = h.cmd.Wait()
 	}
 	h.cmd = nil
-	h.enabled = false
-	h.transient = false
+	h.mode = hudOff
 }
 
 func (h *HUD) Stop() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.stopLocked()
+}
+
+// obhold keeps sndiod's control set alive for the session. The helper
+// reconnects itself when sndiod restarts; this supervisor only restarts the
+// process if it exits.
+type obholdProc struct {
+	mu   sync.Mutex
+	cmd  *exec.Cmd
+	stop chan struct{}
+	once sync.Once
+}
+
+func startObhold() *obholdProc {
+	path, err := findHelper("obhold", "OBDESK_HOLD")
+	if err != nil {
+		log.Printf("obdeskd: obhold: %v", err)
+		return nil
+	}
+	h := &obholdProc{stop: make(chan struct{})}
+	go h.run(path)
+	return h
+}
+
+func (h *obholdProc) run(path string) {
+	for {
+		select {
+		case <-h.stop:
+			return
+		default:
+		}
+		args := []string{}
+		if os.Getenv("OBDESK_HOLD_PLAYBACK") != "" {
+			// Diagnostic fallback: hold the device with an inaudible
+			// playback stream instead of a control connection.
+			args = append(args, "-p")
+		}
+		cmd := exec.Command(path, args...)
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			log.Printf("obdeskd: start obhold: %v", err)
+		} else {
+			h.mu.Lock()
+			h.cmd = cmd
+			h.mu.Unlock()
+			_ = cmd.Wait()
+			h.mu.Lock()
+			if h.cmd == cmd {
+				h.cmd = nil
+			}
+			h.mu.Unlock()
+		}
+		select {
+		case <-h.stop:
+			return
+		case <-time.After(obholdRetry):
+		}
+	}
+}
+
+func (h *obholdProc) Stop() {
+	if h == nil {
+		return
+	}
+	h.once.Do(func() { close(h.stop) })
+	h.mu.Lock()
+	if h.cmd != nil && h.cmd.Process != nil {
+		_ = h.cmd.Process.Kill()
+	}
+	h.mu.Unlock()
 }
 
 func menuArgs(pos string) []string {
@@ -183,7 +407,14 @@ func runMenu(spec string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		msg := strings.TrimSpace(stderr.String())
+		// xmenu exits 1 when Escape closes it and prints nothing. Treat
+		// that as a normal cancellation instead of logging an error for
+		// every dismissed menu.
+		if len(bytes.TrimSpace(out)) == 0 && msg == "" {
+			return "", nil
+		}
+		if msg != "" {
 			return "", fmt.Errorf("xmenu: %w: %s", err, msg)
 		}
 		return "", fmt.Errorf("xmenu: %w", err)
@@ -203,18 +434,21 @@ func shouldFlashHUD(cmd string, args []string, action string) bool {
 		return true
 	case "set":
 		if len(args) > 0 {
-			return args[0] == "output.level" || strings.HasPrefix(args[0], "app/")
+			return args[0] == "output.level" || args[0] == "output.mute" ||
+				strings.HasPrefix(args[0], "app/")
 		}
 	case "menu":
 		return strings.HasPrefix(action, "act:vol") ||
+			strings.HasPrefix(action, "act:master:") ||
 			strings.HasPrefix(action, "act:app:") ||
 			strings.HasPrefix(action, "act:device:") ||
+			strings.HasPrefix(action, "act:target:") ||
 			action == "act:mute"
 	}
 	return false
 }
 
-func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex) {
+func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex, notices func() []launch.Notice) {
 	defer conn.Close()
 
 	var req ipc.Request
@@ -229,6 +463,13 @@ func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex) {
 		// nothing to do
 	case "state":
 		data, err := json.Marshal(p.State())
+		if err != nil {
+			resp = ipc.Response{Error: err.Error()}
+		} else {
+			resp.Data = data
+		}
+	case "notices":
+		data, err := json.Marshal(notices())
 		if err != nil {
 			resp = ipc.Response{Error: err.Error()}
 		} else {
@@ -298,7 +539,7 @@ func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex) {
 			resp = ipc.Response{Error: err.Error()}
 		}
 	case "hud":
-		if err := hud.Toggle(p); err != nil {
+		if err := hud.Toggle(); err != nil {
 			resp = ipc.Response{Error: err.Error()}
 		}
 	default:
@@ -306,13 +547,13 @@ func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex) {
 	}
 
 	if resp.OK && shouldFlashHUD(req.Cmd, req.Args, resp.Action) {
-		hud.Flash(p)
+		hud.Flash()
 	}
 
 	writeResponse(conn, resp)
 }
 
-func serve(p *audio.Provider, hud *HUD) error {
+func serve(p *audio.Provider, hud *HUD, notices func() []launch.Notice) error {
 	path, err := ipc.SocketPath()
 	if err != nil {
 		return err
@@ -342,7 +583,7 @@ func serve(p *audio.Provider, hud *HUD) error {
 		if err != nil {
 			return err
 		}
-		go handle(conn, p, hud, &menuMu)
+		go handle(conn, p, hud, &menuMu, notices)
 	}
 }
 
@@ -359,15 +600,28 @@ func main() {
 		log.Printf("obdeskd: initial refresh: %v", err)
 	}
 
-	hud := &HUD{}
-	p.SetChangeHook(func() { hud.Update(p.State()) })
+	hud := NewHUD(p.State)
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Printf("obdeskd: home directory: %v", err)
+	}
+	watcher := launch.New(filepath.Join(home, ".obdesk", "apps"))
+	watcher.SetChangeHook(hud.RefreshNotices)
+	hud.notices = watcher.Notices
+	watcher.Start()
+
+	hold := startObhold()
+	p.SetChangeHook(hud.Update)
 	p.Watch()
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-sig
+		watcher.Close()
 		hud.Stop()
+		hold.Stop()
 		p.Close()
 		if path, err := ipc.SocketPath(); err == nil {
 			_ = os.Remove(path)
@@ -375,10 +629,12 @@ func main() {
 		os.Exit(0)
 	}()
 
+	defer watcher.Close()
 	defer hud.Stop()
+	defer hold.Stop()
 	defer p.Close()
 
-	if err := serve(p, hud); err != nil {
+	if err := serve(p, hud, watcher.Notices); err != nil {
 		log.Fatalf("obdeskd: %v", err)
 	}
 }

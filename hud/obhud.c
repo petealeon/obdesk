@@ -20,7 +20,10 @@
 #include <X11/Xresource.h>
 #include <X11/Xft/Xft.h>
 
-/* The protocol is one line, but keep room for an inline error suffix. */
+/*
+ * Two lines: the audio readout and an optional launch notice such as
+ * "Opening Firefox". A blank line ends the frame.
+ */
 #define MAX_LINES 2
 #define LINE_LEN 256
 #define RES_LEN 256

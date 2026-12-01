@@ -2,11 +2,111 @@
 
 Small keyboard-driven audio overlay for OpenBSD 8.0 with cwm.
 
-This is an experimental personal project. It is not production software, has no warranty, and may break your audio setup or your workflow. Use it only on a machine you are willing to fix by hand.
+This is an experimental personal project. It is not production software, has no
+warranty, and may break your audio setup or your workflow. Use it only on a
+machine you are willing to fix by hand.
+
+## What it does
+
+- Shows the audio outputs that are actually connected, using the names sndiod
+  reports for them. Unplugged devices disappear until they are connected again.
+- Shows only applications that are currently running and have a live sndiod
+  control. A closed application does not stay in the list as `(idle)`.
+- Lets you switch output, adjust master volume or mute, and pick the application
+  that the volume keys should follow.
+- Draws a small HUD with the output, master level, the selected application, and
+  a second line such as `Opening Firefox` while a watched application starts.
+- Works from cwm shortcuts, the cwm application menu, or a shell. Launchers do
+  not need to be wrapped.
+
+The overlay order is fixed:
+
+```
+Output Device
+1.    Internal Audio
+2. >> ThinkPad Dock U <<
+3.    USB DAC
+
+Master
+     -    +    Mute
+
+Applications
+   Firefox      60%
+>> mpv          90%
+```
+
+The device wrapped in `>> ... <<` is the one sndiod is currently using. For the
+Master and Applications rows, a leading `>>` marks the current volume target.
+Selecting a device switches immediately. Selecting an application makes the
+volume keys follow that application.
+
+## Requirements
+
+OpenBSD 8.0 with sndio, a C compiler, Go, X11/Xft, and `xmenu`:
+
+```
+doas pkg_add xmenu
+```
+
+## Build
+
+```
+git clone https://github.com/petealeon/obdesk.git
+cd obdesk
+make
+```
+
+This builds:
+
+- `obdeskd` - the session daemon
+- `obctl` - the command-line client
+- `obhud` - the tiny Xft HUD
+- `obhold` - keeps sndiod's controls available when nothing is playing
+- `obwaitwin` - waits for a launched application's first window
+
+`make install` is optional. It puts `obdeskd` and `obctl` in
+`~/.local/bin`, and the three helpers in `~/.local/libexec/obdesk`. Without
+installing, run everything from the checkout; the daemon looks next to its own
+binary first.
+
+## One-time sndiod setup
+
+To expose all four local devices to sndiod:
+
+```
+sh tools/setup-sndiod.sh
+```
+
+This sets sndiod's flags to `-f rsnd/0 -f rsnd/1 -f rsnd/2 -f rsnd/3` and
+restarts sndiod once. After that, switching outputs is just
+`sndioctl server.device=N`: no `doas` and no sndiod restart per switch, and
+running playback moves to the new output. Run it once, or when the device list
+is wrong. Do not run it on every pull.
+
+## Start in the X session
+
+Start `obdeskd` once per X session, before `exec cwm`. See
+`etc/xsession.snippet`:
+
+```
+[ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
+mkdir -p "$HOME/.obdesk"
+OBDESK_DIR="$HOME/dev/obdesk"
+"$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
+```
+
+Replace the path with your checkout. The daemon starts `obhold` and uses
+`obwaitwin` automatically. `OBDESK_HUD`, `OBDESK_HOLD`, and `OBDESK_WAITWIN`
+override the helper paths if needed.
+
+There is one theme source: `~/.Xresources`. `obhud` and `xmenu` both read
+`xmenu.font`, `xmenu.foreground`, and `xmenu.background`; `xmenu` also reads
+`xmenu.height`, `xmenu.borderWidth`, and the selection colors. Keep the matching
+hex values in `~/.cwmrc` for cwm's own menus.
 
 ## After pulling on OpenBSD
 
-On this machine the checkout is `~/dev/obdesk`. Pull, rebuild, and restart the daemon like this:
+On this machine the checkout is `~/dev/obdesk`:
 
 ```
 cd ~/dev/obdesk
@@ -16,175 +116,237 @@ make
 sh tools/restart-daemon.sh
 ```
 
-Only run `sh tools/setup-sndiod.sh` once, or when the device list is wrong. Do not run it on every pull.
+`restart-daemon.sh` rebuilds, merges `~/.Xresources` into the live session,
+stops the old daemon and helpers, starts the new daemon, and checks IPC.
 
-`restart-daemon.sh` now merges `~/.Xresources` into the live X session. Verify the shared theme with:
+Quick checks:
 
-```
-xrdb -query | grep '^xmenu\.'
-```
-
-If that prints nothing, `~/.xsession` is still stale. Replace the old block that mentions `$HOME/dev/obdeskd` or `etc/Xresources.snippet` with:
-
-```
-[ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
-mkdir -p "$HOME/.obdesk"
-OBDESK_DIR="$HOME/dev/obdesk"
-"$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
-```
-
-Then log out and back in (or restart the X session). cwm bindings are documented separately in `etc/cwmrc.snippet`; `~/.cwmrc` already has the main ones on this machine.
-
-Quick checks after restarting:
-
-- `Super+A` opens the overlay. Type `o2` and press Enter to select the ThinkPad Dock.
-- `./obctl state` should show device `2` with `"selected": true` and `"preferred_device": "2"`.
+- `Super+A` opens the overlay.
+- `./obctl state` shows `devices`, `apps`, `volume_target`, and
+  `preferred_device` as JSON. `./obctl notices` shows active launch notices.
+- `Super+Shift+A` toggles the HUD.
 - If the output drifts back, check `grep restored ~/.obdesk/obdeskd.log`.
-- For a full diagnostic dump, run `sh tools/probe-audio.sh` and read `~/obdesk-probe.txt`.
+- For a full diagnostic dump, run `sh tools/probe-audio.sh` and read
+  `~/obdesk-probe.txt`. Do not commit that file.
 
-## Test on OpenBSD
+## cwm bindings
 
-Go and a C compiler are already in the OpenBSD base/ports setup here. You only need `xmenu`:
-
-```
-doas pkg_add xmenu
-```
-
-Clone and build:
-
-```
-git clone https://github.com/petealeon/obdesk.git
-cd obdesk
-make
-```
-
-For an existing checkout, pull and rebuild with:
-
-```
-git pull
-make clean
-make
-sh tools/setup-sndiod.sh   # once, to expose all devices to sndiod
-sh tools/restart-daemon.sh
-```
-
-Start `obdeskd` once per X session. Replace the old `$HOME/dev/obdeskd` / `etc/Xresources.snippet` block in `~/.xsession` with this before `exec cwm` (see `etc/xsession.snippet`):
-
-```
-[ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
-mkdir -p "$HOME/.obdesk"
-"/absolute/path/to/obdesk/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
-```
-
-cwm does not expand `$HOME` or run a shell. Bind the wrapper by absolute path:
+cwm does not expand `$HOME` or run a shell, so bind the wrapper by absolute path.
+The canonical list is in `etc/cwmrc.snippet`. Merge it into `~/.cwmrc` by hand:
 
 ```
 bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
 bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
-```
+bind-key 4-0   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
+bind-key 4-1   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 1"
+bind-key 4-2   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
+bind-key 4-3   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
 
-The wrapper logs failures to `~/.obdesk/key.log`, which makes silent cwm failures diagnosable. `make install` is optional; running from the checkout is fine.
-
-There is one theme source: `~/.Xresources`. Load it from `~/.xsession` as shown above; `sh tools/restart-daemon.sh` also merges it immediately into the live session. If the overlay still uses the default xmenu look, check `xrdb -query | grep '^xmenu\.'` and remove any stale `etc/Xresources.snippet` line from `~/.xsession`. `xmenu` and the obdesk HUD both read the same `xmenu.*` resources, so there is no obdesk-specific theme file and no `OBDESK_FONT` / `OBDESK_FG` / `OBDESK_BG` variables. For this machine's cwm look, the shared block is:
-
-```
-xmenu*font: IBMPlexMono:pixelsize=20:antialias=true
-xmenu*height: 28
-xmenu*borderWidth: 1
-xmenu*background: #161616
-xmenu*foreground: #f4f4f4
-xmenu*selbackground: #b22222
-xmenu*selforeground: #f4f4f4
-xmenu*separator: #262626
-xmenu*border: #b22222
-```
-
-cwm itself reads `~/.cwmrc`, so keep the matching hex values there too. The HUD uses `xmenu.font`, `xmenu.foreground`, and `xmenu.background`; the remaining keys style `xmenu`.
-
-Then:
-
-- `Super+A` opens the audio menu.
-- `Super+Shift+A` toggles the one-line HUD in the top-right corner.
-- `Super+D` / `Super+Shift+D` cycle output devices without opening a menu.
-- `Super+0` through `Super+3` switch directly to a device by its sndiod index. Add bindings for more indexes if sndiod exposes more than four.
-- `./obctl state` prints current audio state as JSON.
-- `./obctl set output.level 0.5` is the scriptable raw sndioctl equivalent.
-
-### Main overlay
-
-The menu follows this order:
-
-- `AUDIO`
-- `[m] Master:` with `[m-] -`, `[m+] +`, and quick `[m25] 25%` through `[m100] 100%` levels.
-- `Applications` with each app, its level, and per-app `[a?-]` / `[a?+]` adjustments.
-- `Output Device` with the current output marked `> [oN] N - Name <` and every device available by code.
-- `Input`, with actions only when sndiod exposes them.
-- `[dd] Details >`, a pop-out containing the raw `sndioctl` lines.
-
-The bracketed text is a type-ahead code: type it, then press Enter. Codes are unique, so `[o2]` always means device 2 and `[m50]` always means the 50% master level. The line prefixed with `>` in `Master` or `Applications` is the target that the volume keys control. `Master` means sndiod's current output volume, so it follows whichever device is selected. Selecting an app labelled `playing` makes the volume keys adjust that app; when it stops playing, the target falls back to `Master`. Idle controls stay available for one-off `-5%` / `+5%` adjustments, but cannot become the volume-key target. `Mute` still toggles sndiod's master output mute.
-
-sndiod keeps `app/NAME.level` controls after a program exits. obdesk checks which processes currently hold sndio sockets via `fstat`, so only live streams are labelled `playing` and are the only apps shown in the HUD. If `fstat` cannot read the sockets, obdesk reports no active app rather than guessing from process names.
-
-### Keyboard navigation
-
-`xmenu` is fully keyboard driven:
-
-- Up/Down or Tab/Shift-Tab move through items.
-- Home/End jump to the first/last item.
-- Enter or Right opens a submenu or runs the selected item.
-- Left or Escape goes back from a submenu; Escape at the top level closes the menu.
-- Type letters to jump to a matching item; Backspace clears the search.
-- 1-9 highlight the nth item.
-
-The fastest in-menu method is the bracketed code shown on every actionable row: type `[o2]` as `o2`, then press Enter. This is xmenu's type-to-select, not a chord; it works while the menu owns the keyboard. The old `1-9` keys only highlight the nth row in xmenu 4.6.1 and still need Enter, so prefer the printed codes. xmenu grabs the keyboard while open, so cwm's global digit bindings do not fire inside the menu; they are for switching without opening it:
-
-```
-bind-key 4-0 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
-bind-key 4-1 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 1"
-bind-key 4-2 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
-bind-key 4-3 "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
-```
-
-In cwm, `4-1` means hold Super while pressing `1`; it is not a chord typed in sequence. After editing `~/.cwmrc`, restart cwm or run `cwm -n` to check the file. If a binding still does nothing, check `~/.obdesk/key.log`: it records every wrapper invocation. No entry means cwm never ran the binding (old cwmrc, wrong keysym, or no reload). An entry ending in `obdeskd not running` means the daemon needs `sh tools/restart-daemon.sh` and the correct absolute path in `~/.xsession`. On this machine, replace the stale `OBDESK_DIR="$HOME/dev/obdeskd"` with `OBDESK_DIR="$HOME/dev/obdesk"`.
-
-### Volume keys
-
-The menu volume actions follow the selected target. Your existing `~/bin/volume` script prefers the device saved in `~/.config/audio-device` (`snd/0`), so its keys keep adjusting internal audio. Rebind the keys to obdesk so they follow the current output or selected app:
-
-```
 bind-key XF86AudioRaiseVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh volup"
 bind-key XF86AudioLowerVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh voldown"
 bind-key XF86AudioMute        "/absolute/path/to/obdesk/tools/obdesk-key.sh mute"
 ```
 
-The equivalent direct commands are `obctl volume up`, `obctl volume down`, and `obctl volume mute`.
+In cwm, `4-1` means hold Super while pressing `1`; it is not a sequence. The
+`device N` bindings use sndiod's device index, not the position in the menu.
+After editing `~/.cwmrc`, reload cwm. The wrapper logs every invocation and any
+failure to `~/.obdesk/key.log`; if a binding does nothing, check that log first.
 
-### Physical device switching
+`make install` changes the helper locations; the bindings still call
+`tools/obdesk-key.sh` from the checkout, so keep the checkout path or copy the
+wrapper as well.
 
-Run `sh tools/setup-sndiod.sh` once. It sets `sndiod` flags to `-f rsnd/0 -f rsnd/1 -f rsnd/2 -f rsnd/3` and restarts it once. After that the device entries list every device sndiod exposes, using the exact name reported in `server.device=(...)`, and switch with `sndioctl server.device=N`: no `doas` and no `sndiod` restart per switch, so running playback moves to the new output immediately.
+## Keyboard use in the overlay
 
-If the menu shows only one device, run the setup script. `obdeskd` polls every two seconds, so attached or removed devices appear without restarting the daemon. It also keeps the last device chosen through obdesk as the preferred output: if sndiod migrates back to device 0 after a retain/reopen event, obdeskd re-applies the preferred device while it remains present. Choose another device through obdesk to change that preference; old `switch-audio` / `audio-output` scripts that also call `sndioctl server.device` will fight it and should be left unbound. An app started with `AUDIODEVICE=snd/0` is pinned to that sub-device and will not follow `server.device`; restart it with `AUDIODEVICE` unset or set to `default`.
+`xmenu` is fully keyboard driven:
 
-### HUD and memory footprint
+- Up/Down or Tab/Shift-Tab move through rows.
+- Home/End jump to the first/last row.
+- Enter or Right applies the highlighted row.
+- Escape closes the menu.
+- Typing letters selects the first matching label.
+- 1-9 highlight the nth row.
 
-The HUD is one line, for example:
+In `xmenu` 4.6.1 the digit keys only highlight the row; press Enter to apply.
+That is an `xmenu` limitation, not an obdesk choice. If you want a device switch
+without opening the menu, use the `Super+0` through `Super+3` bindings above.
+`xmenu` grabs the keyboard while it is open, so cwm's global digit bindings do
+not fire inside the overlay.
+
+## Volume behavior
+
+The volume keys follow the marked target:
+
+- If `Master` is marked, they change `output.level`.
+- If an application is marked, they change that application's level.
+- When the application exits, the target falls back to `Master`.
+- Every adjustment is a 5% step.
+
+The `-`, `+`, and mute rows under `Master` always change the master output, even
+when an application is the marked target. Selecting the `Master` row makes the
+volume keys follow master again. There are no per-application `+`/`-` rows in the
+trimmed menu; select the application, then use the volume keys.
+
+Remove or rebind any old scripts that also adjust audio (`~/bin/volume`,
+`~/bin/switch-audio`, `~/bin/audio-output`, or `AUDIODEVICE=snd/0`). Two handlers
+for the same key make the level jump by roughly double the step, which looks
+like an obdesk bug. `~/.obdesk/key.log` records every wrapper call.
+
+The raw equivalent commands are:
 
 ```
-Audio ThinkPad Dock U 100% < Firefox 50%
+./obctl volume up
+./obctl volume down
+./obctl volume mute
+./obctl device 2
+./obctl set output.level 0.5
 ```
 
-The `<` marks the active app currently selected as the volume target. Only apps with a live sndio stream are shown, so a stale `app/firefox.level` control no longer keeps Firefox in the HUD.
+## Launch indicator
 
-`Super+Shift+A` toggles a persistent HUD, and promotes a temporary HUD to persistent if one is showing. Volume keys, mute, and device switches also pop the HUD up automatically if it is hidden. A temporary HUD hides two seconds after the last adjustment; it does not stay up unless you explicitly turned it on. If the HUD is already up, an adjustment only refreshes it and resets the timer. Background polls never pop a hidden HUD up. The HUD process stays resident while hidden so it can reappear instantly, and exits only when toggled off.
-
-Expect roughly 12 MB resident for `obdeskd` and 11-12 MB for `obhud`. That is mostly fixed runtime cost: Go reserves virtual memory and runs a garbage collector, while the HUD links Xlib, Xft, fontconfig, and FreeType. It is not a leak. To keep it modest, `obdeskd` uses a lower GC target, reads `dmesg` once instead of on every two-second poll, and the HUD keeps only one displayed line. Linker stripping (`-ldflags="-s -w"`) shrinks the binaries on disk but does not materially change resident memory.
-
-To capture diagnostics for the next round of fixes:
+`obdeskd` polls `ps` once per second for a small watch list. On the first poll it
+records a baseline, so applications that were already running when the daemon
+started do not trigger a notice. When a watched process appears, the HUD shows a
+second line:
 
 ```
-sh tools/probe-audio.sh
+Audio ThinkPad Dock U 100% < Firefox 60%
+Opening Firefox
 ```
 
-It writes `~/obdesk-probe.txt` outside the repo. Do not commit that file.
+The line clears as soon as `obwaitwin` sees a viewable window belonging to the
+process (by `_NET_WM_PID`) or matching its `WM_CLASS`. If the process exits
+without opening a window, the notice clears early. If no window appears within
+120 seconds, the notice clears at the timeout. Multiple launches share the line,
+for example `Opening Firefox, Thunderbird`.
+
+The watcher does not wrap launchers, so it works from cwm shortcuts, the cwm
+application menu, or a shell.
+
+The default watch list is:
+
+```
+firefox       Firefox
+thunderbird   Thunderbird
+chrome        Chrome
+chromium      Chromium
+soffice       LibreOffice
+gimp          GIMP
+inkscape      Inkscape
+mpv           mpv
+vlc           VLC
+```
+
+Matching is a case-insensitive prefix on the process name, so `gimp` also
+matches `gimp-2.10`. Extend the list in `~/.obdesk/apps`; see
+`etc/apps.example`:
+
+```
+# comm=Label, or just comm
+signal-desktop=Signal
+krita
+```
+
+Restart `obdeskd` after editing the file. Bare names are capitalized for
+display. The daemon ignores children and helper processes of an application it
+has already noticed, and it re-checks `comm` changes so a short-lived `sh` that
+execs the real program is detected.
+
+A 400 ms debounce hides the notice when the window opens almost immediately, so
+fast applications do not flash the HUD. If the HUD is already persistent or
+showing a volume change, the notice uses the existing HUD instead of starting a
+second one. Toggling the HUD off while a launch is pending suppresses the notice
+until it clears; the keepalive does not force the HUD back on.
+
+If `obwaitwin` is missing, the daemon logs it and clears the notice after two
+seconds. `make` builds it next to `obdeskd`; `make install` puts it in
+`~/.local/libexec/obdesk`.
+
+## HUD
+
+The HUD sits in the top-right corner unless `OBDESK_HUD_POS=top-left` is set.
+It has one audio line:
+
+```
+Audio ThinkPad Dock U 100% < Firefox 60%
+```
+
+The `< App N%` suffix appears when an application is the volume target. When
+`Master` is the target, every live application is shown compactly. The optional
+second line is the launch notice.
+
+`Super+Shift+A` toggles a persistent HUD and promotes a temporary HUD to
+persistent. Volume keys, mute, and device switches pop the HUD up automatically
+if it is hidden. A temporary HUD hides two seconds after the last adjustment. A
+HUD started only for a launch notice closes as soon as the last notice clears.
+Background polling never pops a hidden HUD up.
+
+Expect roughly 12 MB resident for `obdeskd` and 11-12 MB for `obhud`. That is
+mostly fixed runtime cost: Go reserves virtual memory and runs a garbage
+collector, while the HUD links Xlib, Xft, fontconfig, and FreeType. The HUD
+keeps only the two visible lines.
+
+## Device details
+
+`obdeskd` polls every two seconds. A newly attached device appears without
+restarting the daemon; an unplugged one disappears. The list uses the display
+string from `server.device=(...)` when sndiod has one, with dmesg used only to
+identify hardware sndiod has not opened yet and to drop nodes that were
+detached. A device that sndiod only opens on demand can therefore show a dmesg
+description until it is selected; once it has been used, its sndiod name is
+shown.
+
+The daemon remembers the output you chose through obdesk as the preferred
+device. If sndiod later migrates back to device 0 while the preferred device is
+still present, the daemon re-applies it a bounded number of times. Choose
+another device through obdesk to change the preference. Old `switch-audio` /
+`audio-output` scripts that also call `sndioctl server.device` will fight it and
+should be left unbound.
+
+## Troubleshooting
+
+- **Only one device:** run `sh tools/setup-sndiod.sh` once.
+- **No controls while nothing is playing:** make sure `obhold` is running. The
+  daemon starts it automatically; check `pgrep -lf obhold`. If a control-only
+  hold still leaves the device list empty on your sndiod build, restart the
+  daemon with `OBDESK_HOLD_PLAYBACK=1` to hold the device with an inaudible
+  playback stream.
+- **Volume jumps by about 15%:** remove duplicate key handlers. Check
+  `~/.obdesk/key.log` for two wrapper calls per key press.
+- **Overlay has the wrong theme:** `xrdb -query | grep '^xmenu\.'` should print
+  the shared block. `restart-daemon.sh` merges `~/.Xresources` into the live
+  session.
+- **Launch notice never appears:** confirm the process name with
+  `ps -axo comm=` and add it to `~/.obdesk/apps`. Check that `obwaitwin` was
+  built.
+- **No HUD:** check `~/.obdesk/obdeskd.log`; the daemon looks for `obhud` next
+  to itself and in `~/.local/libexec/obdesk`.
+
+Diagnostics:
+
+```
+sh tools/probe-audio.sh    # writes ~/obdesk-probe.txt
+sh tools/smoke-audio.sh    # non-interactive checks and a short checklist
+```
+
+The probe file is outside the repository and must not be committed.
+
+## Known limitations
+
+- Experimental; validate it on your own machine before relying on it.
+- `xmenu` digits highlight rather than select; press Enter.
+- `sndiod` can keep an application's control after the application stops
+  producing audio. obdesk hides the control when the process is gone, but a
+  running and paused application can still appear.
+- The setup script exposes four devices (`rsnd/0..3`). Edit it if you need more.
+- Launch detection is process-name based, with a one-second polling interval. A
+  program whose name is not on the watch list gets no launch notice. If an
+  application is already running and a second launch only opens a window in the
+  existing process, no new process appears, so no notice is shown.
+- An app started with `AUDIODEVICE=snd/0` is pinned to that sub-device and will
+  not follow `server.device`; restart it with `AUDIODEVICE` unset or set to
+  `default`.
+- No per-application mute and no input-device section; the overlay is deliberately
+  limited to output, master, and live applications.

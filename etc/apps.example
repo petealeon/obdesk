@@ -1,0 +1,17 @@
+# Extra applications for the "Opening <App>" indicator.
+# Copy to ~/.obdesk/apps and restart obdeskd after editing.
+#
+# One entry per line:
+#   comm
+#   comm=Display Label
+#
+# Matching is a case-insensitive prefix on the process name reported by
+# `ps -axo comm=`, so "gimp" also matches "gimp-2.10". Bare names are
+# capitalized for display. Lines starting with # and blank lines are ignored.
+#
+# The daemon already watches: firefox, thunderbird, chrome, chromium, soffice,
+# gimp, inkscape, mpv, and vlc.
+
+signal-desktop=Signal
+krita
+obs

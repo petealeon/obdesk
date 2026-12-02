@@ -17,6 +17,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  obctl audio")
 	fmt.Fprintln(os.Stderr, "  obctl display")
 	fmt.Fprintln(os.Stderr, "  obctl display-state")
+	fmt.Fprintln(os.Stderr, "  obctl display-restore  (turn the internal panel back on)")
 	fmt.Fprintln(os.Stderr, "  obctl display-position OUTPUT off|left|right|above|mirror  (on for the internal panel)")
 	fmt.Fprintln(os.Stderr, "  obctl display-resolution OUTPUT WxH [RATE]")
 	fmt.Fprintln(os.Stderr, "  obctl hud")
@@ -58,6 +59,8 @@ func main() {
 		req = ipc.Request{Cmd: "menu", Args: []string{"display"}}
 	case "display-state":
 		req = ipc.Request{Cmd: "display-state"}
+	case "display-restore":
+		req = ipc.Request{Cmd: "display-restore"}
 	case "display-position":
 		if len(os.Args) != 4 {
 			usage()

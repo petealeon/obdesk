@@ -522,6 +522,20 @@ func handle(conn net.Conn, p *audio.Provider, disp *display.Provider, hud *HUD, 
 		} else {
 			resp.Data = data
 		}
+	case "display-restore":
+		if err := disp.Refresh(); err != nil {
+			resp = ipc.Response{Error: err.Error()}
+			break
+		}
+		s := disp.State()
+		if s.Internal == "" {
+			resp = ipc.Response{Error: "no internal display detected"}
+			break
+		}
+		resp.Action = "act:pos:" + s.Internal + ":on"
+		if err := disp.SetPosition(s.Internal, display.PosOn); err != nil {
+			resp = ipc.Response{Error: err.Error()}
+		}
 	case "display-position":
 		if len(req.Args) != 2 {
 			resp = ipc.Response{Error: "usage: display-position OUTPUT POSITION"}

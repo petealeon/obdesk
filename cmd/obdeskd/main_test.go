@@ -38,6 +38,7 @@ func TestShouldFlashHUD(t *testing.T) {
 		{"display menu position", "menu", []string{"display"}, "act:pos:HDMI-1:above", false},
 		{"display menu mode", "menu", []string{"display"}, "act:mode:HDMI-1:1920:1080:60.00", false},
 		{"display position", "display-position", []string{"HDMI-1", "above"}, "", false},
+		{"display restore", "display-restore", nil, "", false},
 		{"state query", "state", nil, "", false},
 	}
 

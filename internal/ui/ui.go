@@ -202,7 +202,8 @@ func DisplayMenu(s display.State) string {
 		if o.Name == s.Base {
 			marker = ">> "
 		}
-		label := fmt.Sprintf("%d. %s%-9s %s", i+1, marker, o.Name, displaySummary(s, o))
+		label := fmt.Sprintf("%d. %s%s (%s)  %s", i+1, marker, o.Name,
+			outputRole(o.Name), displaySummary(s, o))
 		out = append(out, line(label, "act:none"))
 	}
 
@@ -211,16 +212,16 @@ func DisplayMenu(s display.State) string {
 
 	for _, o := range s.Outputs {
 		out = append(out, "")
-		out = append(out, heading(o.Name))
+		out = append(out, heading(o.Name+" ("+outputRole(o.Name)+")"))
+		blocker := display.TurnOffBlocker(s, o.Name)
 
-		last := !otherEnabled(s, o.Name)
 		switch {
 		case hasInternal && o.Name == internal.Name:
-			out = addOnOff(out, o, last)
+			out = addOnOff(out, o, blocker)
 		case o.Name == s.Base && !internalOn:
-			out = addBaseOff(out, o, last)
+			out = addBaseOff(out, o, blocker)
 		default:
-			out = addPositions(out, s, o, last)
+			out = addPositions(out, s, o, blocker)
 		}
 		out = addResolutions(out, s, o)
 	}
@@ -233,13 +234,11 @@ func DisplayMenu(s display.State) string {
 	return strings.Join(out, "\n") + "\n"
 }
 
-func otherEnabled(s display.State, name string) bool {
-	for _, o := range s.Outputs {
-		if o.Name != name && o.Enabled {
-			return true
-		}
+func outputRole(name string) string {
+	if display.IsInternal(name) {
+		return "laptop"
 	}
-	return false
+	return "external"
 }
 
 func displayName(s display.State, name string) string {
@@ -273,7 +272,7 @@ func displaySummary(s display.State, o display.Output) string {
 	return strings.Join(parts, " ")
 }
 
-func addOnOff(out []string, o display.Output, last bool) []string {
+func addOnOff(out []string, o display.Output, blocker string) []string {
 	onMark, offMark := "   ", "   "
 	if o.Enabled {
 		onMark = ">> "
@@ -281,42 +280,42 @@ func addOnOff(out []string, o display.Output, last bool) []string {
 		offMark = ">> "
 	}
 	out = append(out, line(onMark+"On", "act:pos:"+o.Name+":on"))
-	if last && o.Enabled {
-		out = append(out, line(offMark+"Off (no other display enabled)", "act:none"))
+	if blocker != "" && o.Enabled {
+		out = append(out, line(offMark+"Off ("+blocker+")", "act:none"))
 	} else {
 		out = append(out, line(offMark+"Off", "act:pos:"+o.Name+":off"))
 	}
 	return out
 }
 
-func addBaseOff(out []string, o display.Output, last bool) []string {
-	if last {
-		out = append(out, line("   Off (no other display enabled)", "act:none"))
+func addBaseOff(out []string, o display.Output, blocker string) []string {
+	if blocker != "" {
+		out = append(out, line("   Off ("+blocker+")", "act:none"))
 	} else {
 		out = append(out, line("   Off", "act:pos:"+o.Name+":off"))
 	}
 	return out
 }
 
-func addPositions(out []string, s display.State, o display.Output, last bool) []string {
+func addPositions(out []string, s display.State, o display.Output, blocker string) []string {
 	base := displayName(s, s.Base)
-	out = append(out, positionRow(o, display.PosOff, "Off", last))
-	out = append(out, positionRow(o, display.PosLeft, "Left of "+base, false))
-	out = append(out, positionRow(o, display.PosRight, "Right of "+base, false))
-	out = append(out, positionRow(o, display.PosAbove, "Above "+base, false))
+	out = append(out, positionRow(o, display.PosOff, "Off", blocker))
+	out = append(out, positionRow(o, display.PosLeft, "Left of "+base, ""))
+	out = append(out, positionRow(o, display.PosRight, "Right of "+base, ""))
+	out = append(out, positionRow(o, display.PosAbove, "Above "+base, ""))
 	if o.Name != s.Base {
-		out = append(out, positionRow(o, display.PosMirror, "Mirror "+base, false))
+		out = append(out, positionRow(o, display.PosMirror, "Mirror "+base, ""))
 	}
 	return out
 }
 
-func positionRow(o display.Output, value, label string, last bool) string {
+func positionRow(o display.Output, value, label, blocker string) string {
 	mark := "   "
 	if o.Position == value {
 		mark = ">> "
 	}
-	if value == display.PosOff && last {
-		return line(mark+label+" (no other display enabled)", "act:none")
+	if value == display.PosOff && blocker != "" {
+		return line(mark+label+" ("+blocker+")", "act:none")
 	}
 	return line(mark+label, "act:pos:"+o.Name+":"+value)
 }

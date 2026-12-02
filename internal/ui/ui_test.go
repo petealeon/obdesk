@@ -222,8 +222,10 @@ func TestDisplayMenuPositionsAndResolutions(t *testing.T) {
 
 	for _, want := range []string{
 		"[ Display ]",
-		"1. >> eDP-1",
-		"[ DP-2-3 ]",
+		"1. >> eDP-1 (laptop)",
+		"2.    DP-2-3 (external)",
+		"[ eDP-1 (laptop) ]",
+		"[ DP-2-3 (external) ]",
 		"[ Resolution ]",
 		">> Above eDP-1",
 		"Mirror eDP-1",
@@ -242,10 +244,35 @@ func TestDisplayMenuProtectsLastOutput(t *testing.T) {
 	s := displayState()
 	s.Outputs = s.Outputs[:1]
 	got := DisplayMenu(s)
-	if lineWith(got, "Off (no other display enabled)") == "" {
+	if lineWith(got, "Off (no external display is on and usable)") == "" {
 		t.Fatalf("last output should not be switchable off:\n%s", got)
 	}
 	if lineWith(got, "act:pos:eDP-1:off") != "" {
 		t.Fatalf("last output still offers an off action:\n%s", got)
+	}
+}
+
+func TestDisplayMenuBlocksUnusableExternal(t *testing.T) {
+	s := displayState()
+	s.Outputs[1].Enabled = true
+	s.Outputs[1].Width = 1920
+	s.Outputs[1].Height = 1080
+	s.Outputs[1].Position = display.PosRight
+	s.Outputs[1].Modes = nil
+
+	got := DisplayMenu(s)
+	if lineWith(got, "Off (no external display is on and usable)") == "" {
+		t.Fatalf("laptop off should be blocked for a mode-less external:\n%s", got)
+	}
+	if lineWith(got, "act:pos:eDP-1:off") != "" {
+		t.Fatalf("mode-less external still allows laptop off:\n%s", got)
+	}
+
+	s.Outputs[1].Modes = []display.Mode{
+		{Width: 1920, Height: 1080, Rate: 60, Current: true},
+	}
+	got = DisplayMenu(s)
+	if lineWith(got, "act:pos:eDP-1:off") == "" {
+		t.Fatalf("usable external should allow laptop off:\n%s", got)
 	}
 }

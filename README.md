@@ -130,6 +130,7 @@ Quick checks:
   `preferred_device` as JSON. `./obctl display-state` shows outputs, modes, and
   the current layout. `./obctl notices` shows active launch notices.
 - `Super+Shift+A` toggles the HUD.
+- `Super+Shift+X` turns the laptop panel back on if a TV-only layout goes dark.
 - If the output drifts back, check `grep restored ~/.obdesk/obdeskd.log`.
 - For a full diagnostic dump, run `sh tools/probe-audio.sh` and read
   `~/obdesk-probe.txt`. Do not commit that file.
@@ -142,6 +143,7 @@ The canonical list is in `etc/cwmrc.snippet`. Merge it into `~/.cwmrc` by hand:
 ```
 bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 bind-key 4-x   "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
+bind-key 4S-x  "/absolute/path/to/obdesk/tools/obdesk-key.sh display-restore"
 bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 bind-key XF86Display "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
 bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
@@ -220,8 +222,17 @@ The internal panel is the base display while it is on. Every other output is
 placed `Off`, `Left`, `Right`, `Above`, or `Mirror` relative to the base.
 Choosing a position turns the output on; there is no separate on action. When
 the internal panel is off, the first enabled external output becomes the base.
-Turning off the last enabled output is refused, so the desktop is never left
-without a screen.
+
+The laptop panel can only be turned off when an external display is connected,
+enabled, currently displaying, and has a usable mode to become primary. A
+connected but disabled or mode-less external is not enough. The overlay marks
+the blocked row as `Off (no external display is on and usable)`. The same rule
+prevents turning off any other output if no remaining display can take over.
+
+A remembered laptop-off lasts only for the current daemon session. On startup
+obdesk turns the internal panel back on, so a docked reboot with an idle TV
+cannot leave you with a dark laptop. If the external later disappears during
+the same session, the next display refresh also restores the laptop panel.
 
 Each output gets resolution rows generated from its advertised modes:
 native/preferred, 4K (4096x2160 or 3840x2160), 1440p, 1080p, and 720p. There is
@@ -230,12 +241,20 @@ rate. Interlaced modes are ignored. The current mode is added if no bucket cover
 it. On the Philips TV this gives 1920x1080 60Hz (native, 1080p), 3840x2160 30Hz
 (4K), and 1280x720 60Hz (720p).
 
-The layout and each output's resolution are remembered in
+Each external output's position and resolution are remembered in
 `~/.obdesk/display.json`, so a docked display returns to the same position when
-it is reconnected. A display seen for the first time stays off until you place
-it. obdesk does not poll `xrandr` in the background: it refreshes when you open
-the display overlay or run a display command, and reasserts the remembered
-layout at that point. This avoids periodic X server stalls on OpenBSD.
+it is reconnected. The laptop's `off` state is not restored across daemon
+restarts; it comes back on. A display seen for the first time stays off until
+you place it. obdesk does not poll `xrandr` in the background: it refreshes when
+you open the display overlay or run a display command, and reasserts the
+remembered layout at that point. This avoids periodic X server stalls on
+OpenBSD. The trade-off is that an unplugged TV is only noticed on the next
+refresh, not immediately.
+
+If a TV-only layout goes dark, `Super+Shift+X` runs `display-restore`, which
+turns the internal panel back on without needing to see the overlay. A TV that
+is powered off but still reported as connected by the dock cannot be detected
+by `xrandr`; use the recovery key in that case.
 
 Display changes never start the HUD. The screens show the result, and the
 overlay shows the current layout when you open it.
@@ -243,6 +262,7 @@ overlay shows the current layout when you open it.
 ```
 ./obctl display
 ./obctl display-state
+./obctl display-restore
 ./obctl display-position eDP-1 on
 ./obctl display-position DP-2-3 above
 ./obctl display-resolution DP-2-3 3840x2160 30
@@ -368,6 +388,10 @@ should be left unbound.
   built.
 - **No HUD:** check `~/.obdesk/obdeskd.log`; the daemon looks for `obhud` next
   to itself and in `~/.local/libexec/obdesk`.
+- **Both screens are dark:** press `Super+Shift+X` to run `display-restore`.
+  From another terminal, run `./obctl display-restore` or
+  `./obctl display-position eDP-1 on`. If neither works, remove
+  `~/.obdesk/display.json` and restart the daemon.
 - **Display overlay reports an error:** run `xrandr --query` in the same session
   and check that `DISPLAY` is set. obdesk shells out to `xrandr`; it does not
   link X libraries itself.
@@ -413,5 +437,8 @@ The probe file is outside the repository and must not be committed.
   external output is off, left, right, above, or mirrored.
 - Display resolutions are limited to native plus the 4K, 1440p, 1080p, and 720p
   buckets. Pick another mode with `xrandr` by hand if you need it.
+- A powered-off TV can still be reported as connected and enabled. `xrandr`
+  has no per-output signal check here, so obdesk cannot detect that the screen
+  is actually dark. `Super+Shift+X` restores the laptop panel.
 - Layout reassertion is bounded like the audio preferred-device logic. An
   external script that also calls `xrandr` will fight obdesk.

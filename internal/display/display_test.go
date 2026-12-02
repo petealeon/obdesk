@@ -360,6 +360,128 @@ func TestValidatePositionGuards(t *testing.T) {
 	}
 }
 
+func TestTurnOffRequiresUsableExternal(t *testing.T) {
+	s, _ := dockedState(t)
+
+	// The TV is connected but off.
+	if msg := TurnOffBlocker(s, "eDP-1"); msg == "" {
+		t.Fatal("a disabled external must not allow the laptop panel off")
+	}
+
+	// The TV is enabled but reports no modes, so it cannot take over.
+	for i := range s.Outputs {
+		if s.Outputs[i].Name == "DP-2-3" {
+			s.Outputs[i].Enabled = true
+			s.Outputs[i].Width = 1920
+			s.Outputs[i].Height = 1080
+			s.Outputs[i].Modes = nil
+		}
+	}
+	if msg := TurnOffBlocker(s, "eDP-1"); msg == "" {
+		t.Fatal("a mode-less external must not allow the laptop panel off")
+	}
+	if err := validatePosition(s, "eDP-1", PosOff); err == nil {
+		t.Fatal("turning off the laptop panel with a mode-less external should fail")
+	}
+
+	// A current, usable mode lets the external become the base.
+	for i := range s.Outputs {
+		if s.Outputs[i].Name == "DP-2-3" {
+			s.Outputs[i].Modes = []Mode{
+				{Width: 1920, Height: 1080, Rate: 60, Current: true, Preferred: true},
+			}
+		}
+	}
+	if msg := TurnOffBlocker(s, "eDP-1"); msg != "" {
+		t.Fatalf("usable external should allow laptop off: %s", msg)
+	}
+	if err := validatePosition(s, "eDP-1", PosOff); err != nil {
+		t.Fatalf("turning off the laptop panel with a usable external: %v", err)
+	}
+}
+
+func TestBuildLayoutFallsBackToInternal(t *testing.T) {
+	outputs, _, _, err := parseQuery(dockedQuery)
+	if err != nil {
+		t.Fatalf("parseQuery: %v", err)
+	}
+	p := &Provider{prefs: map[string]Preference{}}
+	s := State{Outputs: connected(outputs)}
+	p.decorate(&s)
+	for i := range s.Outputs {
+		if s.Outputs[i].Name == "DP-2-3" {
+			s.Outputs[i].Enabled = true
+			s.Outputs[i].Width = 1920
+			s.Outputs[i].Height = 1080
+			s.Outputs[i].Modes = nil
+		}
+	}
+	prefs := map[string]Preference{
+		"eDP-1":  {Position: PosOff},
+		"DP-2-3": {Position: PosRight},
+	}
+	s = withPrefs(s, prefs)
+	layout, err := buildLayout(s, prefs)
+	if err != nil {
+		t.Fatalf("buildLayout: %v", err)
+	}
+	if layout.Base != "eDP-1" {
+		t.Fatalf("base = %q, want the internal panel", layout.Base)
+	}
+	for _, out := range layout.Outputs {
+		if out.Name == "DP-2-3" && !out.Off {
+			t.Fatalf("mode-less external should be off: %#v", out)
+		}
+	}
+}
+
+func TestEnsureInternalOn(t *testing.T) {
+	p := &Provider{prefs: map[string]Preference{
+		"eDP-1": {Position: PosOff},
+	}}
+	s := State{Internal: "eDP-1"}
+	if !p.ensureInternalOn(&s) {
+		t.Fatal("startup should turn a remembered laptop-off back on")
+	}
+	if got := p.prefs["eDP-1"].Position; got != PosOn {
+		t.Fatalf("internal position = %q, want %q", got, PosOn)
+	}
+	if p.ensureInternalOn(&s) {
+		t.Fatal("a second startup pass should be a no-op")
+	}
+}
+
+func TestRestoreInternalWithoutTakeover(t *testing.T) {
+	s, _ := dockedState(t)
+	p := &Provider{prefs: map[string]Preference{
+		"eDP-1": {Position: PosOff},
+	}}
+	if !p.restoreInternalIfNoTakeover(&s) {
+		t.Fatal("laptop should come back when no external can take over")
+	}
+	if got := p.prefs["eDP-1"].Position; got != PosOn {
+		t.Fatalf("internal position = %q, want %q", got, PosOn)
+	}
+
+	p.prefs["eDP-1"] = Preference{Position: PosOff}
+	for i := range s.Outputs {
+		if s.Outputs[i].Name == "DP-2-3" {
+			s.Outputs[i].Enabled = true
+			s.Outputs[i].Width = 1920
+			s.Outputs[i].Height = 1080
+			s.Outputs[i].Modes = []Mode{
+				{Width: 1920, Height: 1080, Rate: 60, Current: true, Preferred: true},
+			}
+		}
+	}
+	if p.restoreInternalIfNoTakeover(&s) {
+		t.Fatal("laptop should stay off while a usable external is active")
+	}
+	if got := p.prefs["eDP-1"].Position; got != PosOff {
+		t.Fatalf("internal position = %q, want %q", got, PosOff)
+	}
+}
+
 func TestUndockedOnlyOneDisplay(t *testing.T) {
 	outputs, _, _, err := parseQuery(undockedQuery)
 	if err != nil {

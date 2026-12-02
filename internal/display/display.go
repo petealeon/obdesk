@@ -166,10 +166,22 @@ func (p *Provider) refreshLocked() error {
 
 	if !p.seeded {
 		p.seeded = true
-		if p.seedPrefs(&s) {
+		changed := p.seedPrefs(&s)
+		// A remembered laptop-off is session-only. Restarting the daemon must
+		// not leave the laptop panel dark when the external display is idle.
+		if p.ensureInternalOn(&s) {
+			changed = true
+		}
+		if changed {
 			p.savePrefsLocked()
 			p.decorate(&s)
 		}
+	}
+	// If the laptop was turned off but no connected external can take over,
+	// bring it back. This covers an unplugged or disabled TV.
+	if p.restoreInternalIfNoTakeover(&s) {
+		p.savePrefsLocked()
+		p.decorate(&s)
 	}
 
 	// A remembered layout is reasserted when the daemon starts and whenever
@@ -259,6 +271,39 @@ func (p *Provider) seedPrefs(s *State) bool {
 func mustBase(s *State) Output {
 	base, _ := findOutput(s.Outputs, s.Base)
 	return base
+}
+
+// ensureInternalOn forces the built-in panel on during the first refresh of a
+// daemon session. A remembered laptop-off must not survive a restart: an
+// external display can be connected but idle, which would leave no usable
+// screen.
+func (p *Provider) ensureInternalOn(s *State) bool {
+	if s.Internal == "" {
+		return false
+	}
+	pref := p.prefs[s.Internal]
+	if pref.Position == PosOn {
+		return false
+	}
+	pref.Position = PosOn
+	p.prefs[s.Internal] = pref
+	return true
+}
+
+// restoreInternalIfNoTakeover turns the laptop panel back on when it was
+// remembered off but no connected external output can take over as the base.
+// This handles an unplugged or disabled TV during the same daemon session.
+func (p *Provider) restoreInternalIfNoTakeover(s *State) bool {
+	if s.Internal == "" || p.prefs[s.Internal].Position != PosOff {
+		return false
+	}
+	if _, ok := takeoverOutput(*s, s.Internal); ok {
+		return false
+	}
+	pref := p.prefs[s.Internal]
+	pref.Position = PosOn
+	p.prefs[s.Internal] = pref
+	return true
 }
 
 // reconcileLocked applies the remembered layout if it differs from what
@@ -487,8 +532,8 @@ func validatePosition(s State, name, pos string) error {
 		return fmt.Errorf("%s is the base display", name)
 	}
 	if pos == PosOff && o.Enabled {
-		if !anyOtherEnabled(s, name) {
-			return fmt.Errorf("cannot turn off %s: it is the only enabled display", name)
+		if msg := TurnOffBlocker(s, name); msg != "" {
+			return fmt.Errorf("cannot turn off %s: %s", name, msg)
 		}
 	}
 	// A base external output has no position while the internal panel is off.
@@ -500,13 +545,42 @@ func validatePosition(s State, name, pos string) error {
 	return nil
 }
 
-func anyOtherEnabled(s State, name string) bool {
-	for _, o := range s.Outputs {
-		if o.Name != name && o.Enabled {
-			return true
-		}
+// TurnOffBlocker explains why name cannot be switched off right now. An empty
+// string means the output can be turned off: either it is already off, or
+// another output is on and can take over as the base display.
+func TurnOffBlocker(s State, name string) string {
+	o, ok := findOutput(s.Outputs, name)
+	if !ok {
+		return "not connected"
 	}
-	return false
+	if !o.Enabled {
+		return ""
+	}
+	if _, ok := takeoverOutput(s, name); ok {
+		return ""
+	}
+	if IsInternal(name) {
+		return "no external display is on and usable"
+	}
+	return "no other display is on and usable"
+}
+
+// takeoverOutput returns an enabled output that is currently displaying and
+// has a usable mode, so it can become the new base.
+func takeoverOutput(s State, name string) (Output, bool) {
+	for _, o := range s.Outputs {
+		if o.Name == name || !o.Connected || !o.Enabled {
+			continue
+		}
+		if _, ok := CurrentMode(o); !ok {
+			continue
+		}
+		if _, ok := bestMode(o); !ok {
+			continue
+		}
+		return o, true
+	}
+	return Output{}, false
 }
 
 // ---------------------------------------------------------------------------
@@ -1005,13 +1079,38 @@ func buildLayout(s State, prefs map[string]Preference) (Layout, error) {
 			enabled[o.Name] = true
 		}
 	}
+	// A remembered placement is useless when the output reports no mode it
+	// can actually display. Drop those before choosing a base, so a bad
+	// external preference cannot take the desktop down with it.
+	usable := func(name string) bool {
+		o, ok := byName[name]
+		if !ok {
+			return false
+		}
+		_, ok = chooseMode(o, prefs[name].Mode)
+		return ok
+	}
+	for _, o := range s.Outputs {
+		if enabled[o.Name] && !usable(o.Name) {
+			enabled[o.Name] = false
+		}
+	}
+
 	// Never leave the desktop with no output.
 	if !anyEnabled(enabled) {
-		if internal != "" {
+		if internal != "" && usable(internal) {
 			enabled[internal] = true
 		} else {
-			enabled[s.Outputs[0].Name] = true
+			for _, o := range s.Outputs {
+				if usable(o.Name) {
+					enabled[o.Name] = true
+					break
+				}
+			}
 		}
+	}
+	if !anyEnabled(enabled) {
+		return Layout{}, errors.New("no display reports a usable mode")
 	}
 
 	base := ""
@@ -1025,9 +1124,6 @@ func buildLayout(s State, prefs map[string]Preference) (Layout, error) {
 				break
 			}
 		}
-	}
-	if base == "" {
-		return Layout{}, errors.New("no enabled display")
 	}
 	baseOut := byName[base]
 	baseMode, ok := chooseMode(baseOut, prefs[base].Mode)

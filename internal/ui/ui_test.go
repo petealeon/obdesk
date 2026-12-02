@@ -36,7 +36,7 @@ func baseState() audio.State {
 func TestMenuLayoutOrderAndTrim(t *testing.T) {
 	got := Menu(baseState())
 
-	order := []string{"Output Device\tact:none", "Master\tact:none", "Applications\tact:none"}
+	order := []string{"[ Output Device ]\tact:none", "[ Master ]\tact:none", "[ Applications ]\tact:none"}
 	last := -1
 	for _, section := range order {
 		i := strings.Index(got, section)
@@ -221,8 +221,10 @@ func TestDisplayMenuPositionsAndResolutions(t *testing.T) {
 	got := DisplayMenu(displayState())
 
 	for _, want := range []string{
+		"[ Display ]",
 		"1. >> eDP-1",
-		"DP-2-3",
+		"[ DP-2-3 ]",
+		"[ Resolution ]",
 		">> Above eDP-1",
 		"Mirror eDP-1",
 		"3840x2160 30Hz (4K)",

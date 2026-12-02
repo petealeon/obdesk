@@ -25,15 +25,15 @@ machine you are willing to fix by hand.
 The overlay order is fixed:
 
 ```
-Output Device
+[ Output Device ]
 1.    Internal Audio
 2. >> ThinkPad Dock U <<
 3.    USB DAC
 
-Master
+[ Master ]
      -    +    Mute
 
-Applications
+[ Applications ]
    Firefox      60%
 >> mpv          90%
 ```

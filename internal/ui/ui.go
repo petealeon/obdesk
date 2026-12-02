@@ -35,6 +35,16 @@ func line(label, action string) string {
 	return clean(label) + "\t" + action
 }
 
+// heading draws a border around a non-actionable section label. xmenu has no
+// per-row styling, so the border has to be part of the label itself.
+func heading(label string) string {
+	return line("[ "+label+" ]", "act:none")
+}
+
+func indentedHeading(label string) string {
+	return line("   [ "+label+" ]", "act:none")
+}
+
 func target(s audio.State) string {
 	if s.VolumeTarget == "" {
 		return audio.MasterTarget
@@ -65,7 +75,7 @@ func appLabel(name string) string {
 func Menu(s audio.State) string {
 	var out []string
 
-	out = append(out, line("Output Device", "act:none"))
+	out = append(out, heading("Output Device"))
 	if len(s.Devices) == 0 {
 		out = append(out, line("  none connected", "act:none"))
 	}
@@ -84,7 +94,7 @@ func Menu(s audio.State) string {
 	}
 
 	out = append(out, "")
-	out = append(out, line("Master", "act:none"))
+	out = append(out, heading("Master"))
 	marker := "   "
 	if target(s) == audio.MasterTarget {
 		marker = ">> "
@@ -103,7 +113,7 @@ func Menu(s audio.State) string {
 	out = append(out, line("     "+mute, "act:mute"))
 
 	out = append(out, "")
-	out = append(out, line("Applications", "act:none"))
+	out = append(out, heading("Applications"))
 	if len(s.Apps) == 0 {
 		out = append(out, line("   none playing", "act:none"))
 	}
@@ -183,7 +193,7 @@ func HUD(s audio.State, extra string) string {
 func DisplayMenu(s display.State) string {
 	var out []string
 
-	out = append(out, line("Display", "act:none"))
+	out = append(out, heading("Display"))
 	if len(s.Outputs) == 0 {
 		out = append(out, line("   no displays connected", "act:none"))
 	}
@@ -201,7 +211,7 @@ func DisplayMenu(s display.State) string {
 
 	for _, o := range s.Outputs {
 		out = append(out, "")
-		out = append(out, line(o.Name, "act:none"))
+		out = append(out, heading(o.Name))
 
 		last := !otherEnabled(s, o.Name)
 		switch {
@@ -312,7 +322,7 @@ func positionRow(o display.Output, value, label string, last bool) string {
 }
 
 func addResolutions(out []string, s display.State, o display.Output) []string {
-	out = append(out, line("   Resolution", "act:none"))
+	out = append(out, indentedHeading("Resolution"))
 	if o.Enabled && o.Position == display.PosMirror {
 		out = append(out, line("     follows "+displayName(s, s.Base), "act:none"))
 		return out

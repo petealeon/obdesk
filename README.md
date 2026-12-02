@@ -1,6 +1,6 @@
 # obdesk
 
-Small keyboard-driven audio overlay for OpenBSD 8.0 with cwm.
+Small keyboard-driven audio and display overlay for OpenBSD 8.0 with cwm.
 
 This is an experimental personal project. It is not production software, has no
 warranty, and may break your audio setup or your workflow. Use it only on a
@@ -16,6 +16,9 @@ machine you are willing to fix by hand.
   that the volume keys should follow.
 - Draws a small HUD with the output, master level, the selected application, and
   a second line such as `Opening Firefox` while a watched application starts.
+- Controls display layout through `xrandr`: place each connected output off,
+  left, right, above, or mirrored, and pick a resolution that the display
+  actually advertises.
 - Works from cwm shortcuts, the cwm application menu, or a shell. Launchers do
   not need to be wrapped.
 
@@ -42,7 +45,8 @@ volume keys follow that application.
 
 ## Requirements
 
-OpenBSD 8.0 with sndio, a C compiler, Go, X11/Xft, and `xmenu`:
+OpenBSD 8.0 with sndio, a C compiler, Go, X11/Xft (including `xrandr`), and
+`xmenu`:
 
 ```
 doas pkg_add xmenu
@@ -121,9 +125,10 @@ stops the old daemon and helpers, starts the new daemon, and checks IPC.
 
 Quick checks:
 
-- `Super+A` opens the overlay.
+- `Super+A` opens the audio overlay; `Super+X` opens the display overlay.
 - `./obctl state` shows `devices`, `apps`, `volume_target`, and
-  `preferred_device` as JSON. `./obctl notices` shows active launch notices.
+  `preferred_device` as JSON. `./obctl display-state` shows outputs, modes, and
+  the current layout. `./obctl notices` shows active launch notices.
 - `Super+Shift+A` toggles the HUD.
 - If the output drifts back, check `grep restored ~/.obdesk/obdeskd.log`.
 - For a full diagnostic dump, run `sh tools/probe-audio.sh` and read
@@ -136,7 +141,9 @@ The canonical list is in `etc/cwmrc.snippet`. Merge it into `~/.cwmrc` by hand:
 
 ```
 bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
+bind-key 4-x   "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
 bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
+bind-key XF86Display "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
 bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
 bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
 bind-key 4-0   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
@@ -202,6 +209,43 @@ The raw equivalent commands are:
 ./obctl volume mute
 ./obctl device 2
 ./obctl set output.level 0.5
+```
+
+## Display
+
+The same daemon and overlay handle RandR outputs through `xrandr`. `Super+X` or
+`XF86Display` (Fn+F7 on the T480s) opens the display overlay.
+
+The internal panel is the base display while it is on. Every other output is
+placed `Off`, `Left`, `Right`, `Above`, or `Mirror` relative to the base.
+Choosing a position turns the output on; there is no separate on action. When
+the internal panel is off, the first enabled external output becomes the base.
+Turning off the last enabled output is refused, so the desktop is never left
+without a screen.
+
+Each output gets resolution rows generated from its advertised modes:
+native/preferred, 4K (4096x2160 or 3840x2160), 1440p, 1080p, and 720p. There is
+one row per resolution, preferring 60 Hz and otherwise the highest advertised
+rate. Interlaced modes are ignored. The current mode is added if no bucket covers
+it. On the Philips TV this gives 1920x1080 60Hz (native, 1080p), 3840x2160 30Hz
+(4K), and 1280x720 60Hz (720p).
+
+The layout and each output's resolution are remembered in
+`~/.obdesk/display.json`, so a docked display returns to the same position when
+it is reconnected. A display seen for the first time stays off until you place
+it. `xrandr` has no hotplug event stream, so the daemon polls `xrandr --query`
+every two seconds.
+
+Display changes never start the HUD. The screens show the result, and the
+overlay shows the current layout when you open it.
+
+```
+./obctl display
+./obctl display-state
+./obctl display-position eDP-1 on
+./obctl display-position DP-2-3 above
+./obctl display-resolution DP-2-3 3840x2160 30
+./obctl display-resolution DP-2-3 1920x1080
 ```
 
 ## Launch indicator
@@ -323,6 +367,14 @@ should be left unbound.
   built.
 - **No HUD:** check `~/.obdesk/obdeskd.log`; the daemon looks for `obhud` next
   to itself and in `~/.local/libexec/obdesk`.
+- **Display overlay reports an error:** run `xrandr --query` in the same session
+  and check that `DISPLAY` is set. obdesk shells out to `xrandr`; it does not
+  link X libraries itself.
+- **Display not listed:** only connected outputs appear. Check the cable or dock,
+  then run `./obctl display-state`. A connected output that is off still appears
+  in the list.
+- **Mirror fails:** the base and mirrored outputs need a mode both support.
+  1080p is the usual safe choice.
 
 Diagnostics:
 
@@ -351,3 +403,9 @@ The probe file is outside the repository and must not be committed.
   `default`.
 - No per-application mute and no input-device section; the overlay is deliberately
   limited to output, master, and live applications.
+- No rotation, reflection, scaling, panning, or arbitrary positioning. Each
+  external output is off, left, right, above, or mirrored.
+- Display resolutions are limited to native plus the 4K, 1440p, 1080p, and 720p
+  buckets. Pick another mode with `xrandr` by hand if you need it.
+- Layout reassertion is bounded like the audio preferred-device logic. An
+  external script that also calls `xrandr` will fight obdesk.

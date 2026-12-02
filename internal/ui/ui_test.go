@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"obdesk/internal/audio"
+	"obdesk/internal/display"
 )
 
 func lineWith(menu, substr string) string {
@@ -188,5 +189,61 @@ func TestHUDUnknownDevice(t *testing.T) {
 	got := HUD(s, "")
 	if !strings.HasPrefix(got, "Audio unknown 50%") {
 		t.Fatalf("HUD does not handle a missing device: %q", got)
+	}
+}
+
+func displayState() display.State {
+	return display.State{
+		Internal: "eDP-1",
+		Base:     "eDP-1",
+		Outputs: []display.Output{
+			{
+				Name: "eDP-1", Connected: true, Enabled: true, Primary: true,
+				Width: 1920, Height: 1080, Position: display.PosOn,
+				Modes: []display.Mode{
+					{Width: 1920, Height: 1080, Rate: 60.01, Preferred: true, Current: true},
+					{Width: 1280, Height: 720, Rate: 60.01},
+				},
+			},
+			{
+				Name: "DP-2-3", Connected: true, Position: display.PosAbove,
+				Modes: []display.Mode{
+					{Width: 1920, Height: 1080, Rate: 60, Preferred: true},
+					{Width: 3840, Height: 2160, Rate: 30},
+					{Width: 1280, Height: 720, Rate: 60},
+				},
+			},
+		},
+	}
+}
+
+func TestDisplayMenuPositionsAndResolutions(t *testing.T) {
+	got := DisplayMenu(displayState())
+
+	for _, want := range []string{
+		"1. >> eDP-1",
+		"DP-2-3",
+		">> Above eDP-1",
+		"Mirror eDP-1",
+		"3840x2160 30Hz (4K)",
+		"act:mode:DP-2-3:3840x2160:30.00",
+		"1920x1080 60Hz (native, 1080p)",
+		"act:pos:DP-2-3:above",
+	} {
+		if lineWith(got, want) == "" {
+			t.Fatalf("display menu missing %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestDisplayMenuProtectsLastOutput(t *testing.T) {
+	s := displayState()
+	s.Outputs = s.Outputs[:1]
+	got := DisplayMenu(s)
+	if lineWith(got, "Off (no other display enabled)") == "" {
+		t.Fatalf("last output should not be switchable off:\n%s", got)
+	}
+	if lineWith(got, "act:pos:eDP-1:off") != "" {
+		t.Fatalf("last output still offers an off action:\n%s", got)
 	}
 }

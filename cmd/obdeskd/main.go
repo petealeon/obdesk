@@ -13,12 +13,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"obdesk/internal/audio"
+	"obdesk/internal/display"
 	"obdesk/internal/ipc"
 	"obdesk/internal/launch"
 	"obdesk/internal/ui"
@@ -397,11 +399,11 @@ func menuArgs(pos string) []string {
 	return args
 }
 
-func runMenu(spec string) (string, error) {
+func runMenu(title, spec string) (string, error) {
 	cmd := exec.Command("xmenu", menuArgs(os.Getenv("OBDESK_MENU_POS"))...)
 	// xmenu 4.6.1 uses argv[0] for the window title and rejects a positional
 	// title even though its usage line advertises one.
-	cmd.Args[0] = "Audio"
+	cmd.Args[0] = title
 	cmd.Stdin = strings.NewReader(spec)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -438,6 +440,9 @@ func shouldFlashHUD(cmd string, args []string, action string) bool {
 				strings.HasPrefix(args[0], "app/")
 		}
 	case "menu":
+		if len(args) > 0 && args[0] == "display" {
+			return false
+		}
 		return strings.HasPrefix(action, "act:vol") ||
 			strings.HasPrefix(action, "act:master:") ||
 			strings.HasPrefix(action, "act:app:") ||
@@ -448,7 +453,7 @@ func shouldFlashHUD(cmd string, args []string, action string) bool {
 	return false
 }
 
-func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex, notices func() []launch.Notice) {
+func handle(conn net.Conn, p *audio.Provider, disp *display.Provider, hud *HUD, menuMu *sync.Mutex, notices func() []launch.Notice) {
 	defer conn.Close()
 
 	var req ipc.Request
@@ -476,15 +481,76 @@ func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex, noti
 			resp.Data = data
 		}
 	case "menu":
+		which := "audio"
+		if len(req.Args) > 0 {
+			which = req.Args[0]
+		}
+		var (
+			action string
+			err    error
+		)
 		menuMu.Lock()
-		action, err := runMenu(ui.Menu(p.State()))
+		switch which {
+		case "display":
+			_ = disp.Refresh()
+			action, err = runMenu("Display", ui.DisplayMenu(disp.State()))
+		case "audio":
+			action, err = runMenu("Audio", ui.Menu(p.State()))
+		default:
+			err = fmt.Errorf("unknown menu %q", which)
+		}
 		menuMu.Unlock()
 		if err != nil {
 			resp = ipc.Response{Error: err.Error()}
 			break
 		}
 		resp.Action = action
+		if which == "display" {
+			if err := disp.Apply(action); err != nil {
+				resp = ipc.Response{Error: err.Error()}
+			}
+			break
+		}
 		if err := p.Apply(action); err != nil {
+			resp = ipc.Response{Error: err.Error()}
+		}
+	case "display-state":
+		_ = disp.Refresh()
+		data, err := json.Marshal(disp.State())
+		if err != nil {
+			resp = ipc.Response{Error: err.Error()}
+		} else {
+			resp.Data = data
+		}
+	case "display-position":
+		if len(req.Args) != 2 {
+			resp = ipc.Response{Error: "usage: display-position OUTPUT POSITION"}
+			break
+		}
+		resp.Action = "act:pos:" + req.Args[0] + ":" + req.Args[1]
+		if err := disp.SetPosition(req.Args[0], req.Args[1]); err != nil {
+			resp = ipc.Response{Error: err.Error()}
+		}
+	case "display-resolution":
+		if len(req.Args) != 2 && len(req.Args) != 3 {
+			resp = ipc.Response{Error: "usage: display-resolution OUTPUT WxH [RATE]"}
+			break
+		}
+		w, h, err := display.ParseSize(req.Args[1])
+		if err != nil {
+			resp = ipc.Response{Error: err.Error()}
+			break
+		}
+		rate := 0.0
+		if len(req.Args) == 3 {
+			rate, err = strconv.ParseFloat(req.Args[2], 64)
+			if err != nil {
+				resp = ipc.Response{Error: "invalid rate " + req.Args[2]}
+				break
+			}
+		}
+		resp.Action = fmt.Sprintf("act:mode:%s:%dx%d:%s", req.Args[0], w, h, display.RateArg(rate))
+		if err := disp.SetMode(req.Args[0], w, h, rate); err != nil {
 			resp = ipc.Response{Error: err.Error()}
 		}
 	case "set":
@@ -553,7 +619,7 @@ func handle(conn net.Conn, p *audio.Provider, hud *HUD, menuMu *sync.Mutex, noti
 	writeResponse(conn, resp)
 }
 
-func serve(p *audio.Provider, hud *HUD, notices func() []launch.Notice) error {
+func serve(p *audio.Provider, disp *display.Provider, hud *HUD, notices func() []launch.Notice) error {
 	path, err := ipc.SocketPath()
 	if err != nil {
 		return err
@@ -583,7 +649,7 @@ func serve(p *audio.Provider, hud *HUD, notices func() []launch.Notice) error {
 		if err != nil {
 			return err
 		}
-		go handle(conn, p, hud, &menuMu, notices)
+		go handle(conn, p, disp, hud, &menuMu, notices)
 	}
 }
 
@@ -599,6 +665,12 @@ func main() {
 	if err := p.Refresh(); err != nil {
 		log.Printf("obdeskd: initial refresh: %v", err)
 	}
+
+	disp := display.New()
+	if err := disp.Refresh(); err != nil {
+		log.Printf("obdeskd: initial display refresh: %v", err)
+	}
+	disp.Watch()
 
 	hud := NewHUD(p.State)
 
@@ -622,6 +694,7 @@ func main() {
 		watcher.Close()
 		hud.Stop()
 		hold.Stop()
+		disp.Close()
 		p.Close()
 		if path, err := ipc.SocketPath(); err == nil {
 			_ = os.Remove(path)
@@ -632,9 +705,10 @@ func main() {
 	defer watcher.Close()
 	defer hud.Stop()
 	defer hold.Stop()
+	defer disp.Close()
 	defer p.Close()
 
-	if err := serve(p, hud, watcher.Notices); err != nil {
+	if err := serve(p, disp, hud, watcher.Notices); err != nil {
 		log.Fatalf("obdeskd: %v", err)
 	}
 }

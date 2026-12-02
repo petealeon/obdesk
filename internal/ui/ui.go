@@ -1,4 +1,4 @@
-// Package ui renders the audio state into xmenu input and HUD text.
+// Package ui renders audio and display state into xmenu input and HUD text.
 package ui
 
 import (
@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"obdesk/internal/audio"
+	"obdesk/internal/display"
 	"obdesk/internal/launch"
 )
 
@@ -171,4 +172,194 @@ func HUD(s audio.State, extra string) string {
 		out += clean(extra) + "\n"
 	}
 	return out + "\n"
+}
+
+// DisplayMenu returns an xmenu specification for the current display state.
+//
+// The header lists connected outputs, marking the base (primary) output. Each
+// output then gets its placement rows and the resolution rows that make sense
+// for the device. Resolution rows are generated from advertised modes, so a
+// 1080p television shows 1080p and 720p while a 4K panel also shows 4K.
+func DisplayMenu(s display.State) string {
+	var out []string
+
+	out = append(out, line("Display", "act:none"))
+	if len(s.Outputs) == 0 {
+		out = append(out, line("   no displays connected", "act:none"))
+	}
+	for i, o := range s.Outputs {
+		marker := "   "
+		if o.Name == s.Base {
+			marker = ">> "
+		}
+		label := fmt.Sprintf("%d. %s%-9s %s", i+1, marker, o.Name, displaySummary(s, o))
+		out = append(out, line(label, "act:none"))
+	}
+
+	internal, hasInternal := display.Internal(s)
+	internalOn := hasInternal && internal.Enabled
+
+	for _, o := range s.Outputs {
+		out = append(out, "")
+		out = append(out, line(o.Name, "act:none"))
+
+		last := !otherEnabled(s, o.Name)
+		switch {
+		case hasInternal && o.Name == internal.Name:
+			out = addOnOff(out, o, last)
+		case o.Name == s.Base && !internalOn:
+			out = addBaseOff(out, o, last)
+		default:
+			out = addPositions(out, s, o, last)
+		}
+		out = addResolutions(out, s, o)
+	}
+
+	if s.Err != "" {
+		out = append(out, "")
+		out = append(out, line("Error: "+s.Err, "act:none"))
+	}
+
+	return strings.Join(out, "\n") + "\n"
+}
+
+func otherEnabled(s display.State, name string) bool {
+	for _, o := range s.Outputs {
+		if o.Name != name && o.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+func displayName(s display.State, name string) string {
+	if name == "" {
+		return "base"
+	}
+	return name
+}
+
+func displaySummary(s display.State, o display.Output) string {
+	if !o.Enabled {
+		return "off"
+	}
+	var parts []string
+	if m, ok := display.CurrentMode(o); ok {
+		parts = append(parts, fmt.Sprintf("%dx%d %sHz", m.Width, m.Height, display.RateLabel(m.Rate)))
+	} else {
+		parts = append(parts, "on")
+	}
+	if o.Primary {
+		parts = append(parts, "primary")
+	}
+	if o.Name != s.Base {
+		switch o.Position {
+		case display.PosMirror:
+			parts = append(parts, "mirror "+displayName(s, s.Base))
+		case display.PosLeft, display.PosRight, display.PosAbove:
+			parts = append(parts, o.Position)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func addOnOff(out []string, o display.Output, last bool) []string {
+	onMark, offMark := "   ", "   "
+	if o.Enabled {
+		onMark = ">> "
+	} else {
+		offMark = ">> "
+	}
+	out = append(out, line(onMark+"On", "act:pos:"+o.Name+":on"))
+	if last && o.Enabled {
+		out = append(out, line(offMark+"Off (no other display enabled)", "act:none"))
+	} else {
+		out = append(out, line(offMark+"Off", "act:pos:"+o.Name+":off"))
+	}
+	return out
+}
+
+func addBaseOff(out []string, o display.Output, last bool) []string {
+	if last {
+		out = append(out, line("   Off (no other display enabled)", "act:none"))
+	} else {
+		out = append(out, line("   Off", "act:pos:"+o.Name+":off"))
+	}
+	return out
+}
+
+func addPositions(out []string, s display.State, o display.Output, last bool) []string {
+	base := displayName(s, s.Base)
+	out = append(out, positionRow(o, display.PosOff, "Off", last))
+	out = append(out, positionRow(o, display.PosLeft, "Left of "+base, false))
+	out = append(out, positionRow(o, display.PosRight, "Right of "+base, false))
+	out = append(out, positionRow(o, display.PosAbove, "Above "+base, false))
+	if o.Name != s.Base {
+		out = append(out, positionRow(o, display.PosMirror, "Mirror "+base, false))
+	}
+	return out
+}
+
+func positionRow(o display.Output, value, label string, last bool) string {
+	mark := "   "
+	if o.Position == value {
+		mark = ">> "
+	}
+	if value == display.PosOff && last {
+		return line(mark+label+" (no other display enabled)", "act:none")
+	}
+	return line(mark+label, "act:pos:"+o.Name+":"+value)
+}
+
+func addResolutions(out []string, s display.State, o display.Output) []string {
+	out = append(out, line("   Resolution", "act:none"))
+	if o.Enabled && o.Position == display.PosMirror {
+		out = append(out, line("     follows "+displayName(s, s.Base), "act:none"))
+		return out
+	}
+	choices := display.Choices(o)
+	if len(choices) == 0 {
+		out = append(out, line("     no modes reported", "act:none"))
+		return out
+	}
+
+	sel, hasSel := selectionMode(o)
+	if !hasSel {
+		sel = display.Mode{Width: choices[0].Width, Height: choices[0].Height, Rate: choices[0].Rate}
+		hasSel = true
+	}
+	for _, c := range choices {
+		mark := "   "
+		if choiceMatches(c, sel) {
+			mark = ">> "
+		}
+		action := fmt.Sprintf("act:mode:%s:%dx%d:%s", o.Name, c.Width, c.Height, display.RateArg(c.Rate))
+		out = append(out, line(mark+c.Label(), action))
+	}
+	return out
+}
+
+func selectionMode(o display.Output) (display.Mode, bool) {
+	if o.Enabled {
+		return display.CurrentMode(o)
+	}
+	if o.ModePref != nil {
+		return display.Mode{
+			Width:  o.ModePref.Width,
+			Height: o.ModePref.Height,
+			Rate:   o.ModePref.Rate,
+		}, true
+	}
+	return display.Mode{}, false
+}
+
+func choiceMatches(c display.ModeChoice, m display.Mode) bool {
+	if c.Width != m.Width || c.Height != m.Height {
+		return false
+	}
+	diff := c.Rate - m.Rate
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff <= 0.5
 }

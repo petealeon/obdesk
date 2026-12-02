@@ -15,6 +15,10 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  obctl state")
 	fmt.Fprintln(os.Stderr, "  obctl notices")
 	fmt.Fprintln(os.Stderr, "  obctl audio")
+	fmt.Fprintln(os.Stderr, "  obctl display")
+	fmt.Fprintln(os.Stderr, "  obctl display-state")
+	fmt.Fprintln(os.Stderr, "  obctl display-position OUTPUT off|left|right|above|mirror  (on for the internal panel)")
+	fmt.Fprintln(os.Stderr, "  obctl display-resolution OUTPUT WxH [RATE]")
 	fmt.Fprintln(os.Stderr, "  obctl hud")
 	fmt.Fprintln(os.Stderr, "  obctl volume up|down|mute  (aliases: volup, voldown, mute)")
 	fmt.Fprintln(os.Stderr, "  obctl device INDEX|next|prev (aliases: devnext, devprev)")
@@ -49,7 +53,21 @@ func main() {
 	case "notices":
 		req = ipc.Request{Cmd: "notices"}
 	case "audio", "menu":
-		req = ipc.Request{Cmd: "menu"}
+		req = ipc.Request{Cmd: "menu", Args: []string{"audio"}}
+	case "display":
+		req = ipc.Request{Cmd: "menu", Args: []string{"display"}}
+	case "display-state":
+		req = ipc.Request{Cmd: "display-state"}
+	case "display-position":
+		if len(os.Args) != 4 {
+			usage()
+		}
+		req = ipc.Request{Cmd: "display-position", Args: os.Args[2:4]}
+	case "display-resolution":
+		if len(os.Args) != 4 && len(os.Args) != 5 {
+			usage()
+		}
+		req = ipc.Request{Cmd: "display-resolution", Args: os.Args[2:]}
 	case "hud":
 		req = ipc.Request{Cmd: "hud"}
 	case "volume":

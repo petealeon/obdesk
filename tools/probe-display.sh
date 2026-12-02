@@ -13,6 +13,7 @@
 
 out="$HOME/obdesk-display-probe.txt"
 label=${1:-manual}
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 {
 	echo "== obdesk display probe =="
@@ -42,6 +43,13 @@ label=${1:-manual}
 		echo
 		echo "== xrandr --listmonitors =="
 		xrandr --listmonitors 2>&1 || echo "xrandr --listmonitors failed"
+		echo
+		echo "== obdesk display state =="
+		if [ -x "$repo/obctl" ]; then
+			"$repo/obctl" display-state 2>&1 | sed -n '1,160p' || true
+		else
+			echo "obctl not built at $repo/obctl"
+		fi
 		echo
 	fi
 } >>"$out" 2>&1

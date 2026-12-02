@@ -10,6 +10,11 @@
 bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
 bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 
+# Display layout. 4-x is Super+X. XF86Display is usually what Fn+F7 emits on
+# the T480s; verify with `xev -event keyboard` if the key does nothing.
+bind-key 4-x          "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
+bind-key XF86Display  "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
+
 # One-key physical device switching. Digits switch directly; d cycles.
 # The number is sndiod's device index, not the row number in the menu.
 bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
@@ -29,6 +34,7 @@ bind-key XF86AudioMute        "/absolute/path/to/obdesk/tools/obdesk-key.sh mute
 
 # Optional application-menu entries:
 command ob-audio "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
+command ob-display "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
 command ob-hud   "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 command ob-dev   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
 

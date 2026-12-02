@@ -233,8 +233,9 @@ it. On the Philips TV this gives 1920x1080 60Hz (native, 1080p), 3840x2160 30Hz
 The layout and each output's resolution are remembered in
 `~/.obdesk/display.json`, so a docked display returns to the same position when
 it is reconnected. A display seen for the first time stays off until you place
-it. `xrandr` has no hotplug event stream, so the daemon polls `xrandr --query`
-every two seconds.
+it. obdesk does not poll `xrandr` in the background: it refreshes when you open
+the display overlay or run a display command, and reasserts the remembered
+layout at that point. This avoids periodic X server stalls on OpenBSD.
 
 Display changes never start the HUD. The screens show the result, and the
 overlay shows the current layout when you open it.
@@ -373,6 +374,11 @@ should be left unbound.
 - **Display not listed:** only connected outputs appear. Check the cable or dock,
   then run `./obctl display-state`. A connected output that is off still appears
   in the list.
+- **Fn+F7 does nothing:** `Super+X` should still open the overlay. Check that
+  your active `~/.cwmrc` has the `XF86Display` binding and reload cwm; updating
+  the repo snippet does not reload cwm. Run `xev -event keyboard`, press Fn+F7,
+  and bind the keysym it actually reports if it is not `XF86Display`. If
+  `~/.obdesk/key.log` has no `obctl display` entry, cwm never ran the binding.
 - **Mirror fails:** the base and mirrored outputs need a mode both support.
   1080p is the usual safe choice.
 

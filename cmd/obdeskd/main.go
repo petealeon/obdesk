@@ -527,6 +527,10 @@ func handle(conn net.Conn, p *audio.Provider, disp *display.Provider, hud *HUD, 
 			resp = ipc.Response{Error: "usage: display-position OUTPUT POSITION"}
 			break
 		}
+		if err := disp.Refresh(); err != nil {
+			resp = ipc.Response{Error: err.Error()}
+			break
+		}
 		resp.Action = "act:pos:" + req.Args[0] + ":" + req.Args[1]
 		if err := disp.SetPosition(req.Args[0], req.Args[1]); err != nil {
 			resp = ipc.Response{Error: err.Error()}
@@ -534,6 +538,10 @@ func handle(conn net.Conn, p *audio.Provider, disp *display.Provider, hud *HUD, 
 	case "display-resolution":
 		if len(req.Args) != 2 && len(req.Args) != 3 {
 			resp = ipc.Response{Error: "usage: display-resolution OUTPUT WxH [RATE]"}
+			break
+		}
+		if err := disp.Refresh(); err != nil {
+			resp = ipc.Response{Error: err.Error()}
 			break
 		}
 		w, h, err := display.ParseSize(req.Args[1])
@@ -670,7 +678,6 @@ func main() {
 	if err := disp.Refresh(); err != nil {
 		log.Printf("obdeskd: initial display refresh: %v", err)
 	}
-	disp.Watch()
 
 	hud := NewHUD(p.State)
 
@@ -694,7 +701,6 @@ func main() {
 		watcher.Close()
 		hud.Stop()
 		hold.Stop()
-		disp.Close()
 		p.Close()
 		if path, err := ipc.SocketPath(); err == nil {
 			_ = os.Remove(path)
@@ -705,7 +711,6 @@ func main() {
 	defer watcher.Close()
 	defer hud.Stop()
 	defer hold.Stop()
-	defer disp.Close()
 	defer p.Close()
 
 	if err := serve(p, disp, hud, watcher.Notices); err != nil {

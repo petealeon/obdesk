@@ -37,7 +37,6 @@ const (
 	// the X server keeps rejecting must not turn into an endless loop.
 	maxRestoreTries = 3
 	restoreCooldown = 10 * time.Second
-	pollInterval    = 2 * time.Second
 )
 
 // Mode is one advertised output mode.
@@ -95,23 +94,20 @@ type Preference struct {
 	Mode     *ModeChoice `json:"mode,omitempty"`
 }
 
-// Provider owns the current display state and the background poller.
+// Provider owns the current display state.
 type Provider struct {
-	mu        sync.RWMutex
-	opMu      sync.Mutex
-	state     State
-	stop      chan struct{}
-	closeOnce sync.Once
-	prefs     map[string]Preference
-	seeded    bool
-	restore   int
-	lastTry   time.Time
+	mu      sync.RWMutex
+	opMu    sync.Mutex
+	state   State
+	prefs   map[string]Preference
+	seeded  bool
+	restore int
+	lastTry time.Time
 }
 
 // New returns a provider with preferences loaded from ~/.obdesk/display.json.
 func New() *Provider {
 	p := &Provider{
-		stop:  make(chan struct{}),
 		prefs: map[string]Preference{},
 	}
 	p.loadPrefs()
@@ -138,29 +134,10 @@ func copyState(s State) State {
 	return out
 }
 
-// Close stops background work.
-func (p *Provider) Close() {
-	p.closeOnce.Do(func() { close(p.stop) })
-}
-
-// Watch refreshes the state on a timer. xrandr has no hotplug event stream, so
-// polling is the only portable way to notice a cable being connected.
-func (p *Provider) Watch() {
-	go func() {
-		ticker := time.NewTicker(pollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-p.stop:
-				return
-			case <-ticker.C:
-				_ = p.Refresh()
-			}
-		}
-	}()
-}
-
 // Refresh re-reads xrandr and reconciles the remembered layout when needed.
+// There is deliberately no background poller: xrandr queries can stall X on
+// OpenBSD, so besides the one startup query the daemon refreshes only when the
+// user opens the display menu or issues a display command.
 func (p *Provider) Refresh() error {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()

@@ -1,0 +1,107 @@
+#!/bin/sh
+# cycle-wallpaper - apply a wallpaper from ~/Pictures/Wallpaper.
+#
+#   cycle-wallpaper next     next image (default)
+#   cycle-wallpaper prev     previous image
+#   cycle-wallpaper restore  reapply the remembered image
+#
+# The chosen path is written to $XDG_STATE_HOME/cwm_wallpaper, and the index
+# is written to cwm_wallpaper_idx for the older index-only state. obwall uses
+# the same two files, so the chooser and these bindings stay in sync.
+set -eu
+
+WALL_DIR="${OBWALL_DIR:-$HOME/Pictures/Wallpaper}"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}"
+IDX_FILE="$STATE_DIR/cwm_wallpaper_idx"
+PATH_FILE="$STATE_DIR/cwm_wallpaper"
+
+mkdir -p "$STATE_DIR"
+
+direction="${1:-next}"
+
+# Shell glob order is byte order under LC_COLLATE=C, which is the order
+# obwall uses (strcmp). Keep them aligned so the saved index means the same
+# thing in both places.
+LC_COLLATE=C
+export LC_COLLATE
+
+set --
+for f in "$WALL_DIR"/*; do
+	[ -f "$f" ] || continue
+	case "$f" in
+	*.jpg|*.jpeg|*.png|*.webp|*.avif|*.heic|*.heif|*.jxl|\
+	*.JPG|*.JPEG|*.PNG|*.WEBP|*.AVIF|*.HEIC|*.HEIF|*.JXL)
+		set -- "$@" "$f"
+		;;
+	esac
+done
+
+count=$#
+if [ "$count" -eq 0 ]; then
+	exit 0
+fi
+
+saved_idx=""
+if [ -f "$PATH_FILE" ]; then
+	saved_path=""
+	IFS= read -r saved_path <"$PATH_FILE" || saved_path=""
+	if [ -n "$saved_path" ]; then
+		i=0
+		for f in "$@"; do
+			if [ "$f" = "$saved_path" ]; then
+				saved_idx=$i
+				break
+			fi
+			i=$((i + 1))
+		done
+	fi
+fi
+if [ -z "$saved_idx" ] && [ -f "$IDX_FILE" ]; then
+	idx_raw=0
+	IFS= read -r idx_raw <"$IDX_FILE" || idx_raw=0
+	case "$idx_raw" in
+	''|*[!0-9]*) saved_idx=0 ;;
+	*) saved_idx=$((idx_raw % count)) ;;
+	esac
+fi
+[ -n "$saved_idx" ] || saved_idx=0
+
+idx=$saved_idx
+case "$direction" in
+prev)
+	idx=$(((idx - 1 + count) % count))
+	;;
+next|'')
+	idx=$(((idx + 1) % count))
+	;;
+restore)
+	;;
+*)
+	printf 'usage: cycle-wallpaper [next|prev|restore]\n' >&2
+	exit 2
+	;;
+esac
+
+# Select the idx-th word from the positional list.
+target=""
+i=0
+for f in "$@"; do
+	if [ "$i" -eq "$idx" ]; then
+		target=$f
+		break
+	fi
+	i=$((i + 1))
+done
+if [ -z "$target" ]; then
+	exit 1
+fi
+
+if ! feh --bg-fill --no-fehbg "$target"; then
+	printf 'cycle-wallpaper: feh failed for %s\n' "$target" >&2
+	exit 1
+fi
+
+printf '%s\n' "$idx" >"$IDX_FILE.tmp.$$"
+printf '%s\n' "$target" >"$PATH_FILE.tmp.$$"
+mv "$IDX_FILE.tmp.$$" "$IDX_FILE"
+mv "$PATH_FILE.tmp.$$" "$PATH_FILE"

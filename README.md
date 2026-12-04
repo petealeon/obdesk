@@ -52,6 +52,12 @@ OpenBSD 8.0 with sndio, a C compiler, Go, X11/Xft (including `xrandr`), and
 doas pkg_add xmenu
 ```
 
+The wallpaper chooser also needs Imlib2 and `feh`:
+
+```
+doas pkg_add imlib2 feh
+```
+
 ## Build
 
 ```
@@ -67,11 +73,12 @@ This builds:
 - `obhud` - the tiny Xft HUD
 - `obhold` - keeps sndiod's controls available when nothing is playing
 - `obwaitwin` - waits for a launched application's first window
+- `obwall` - the full-screen wallpaper chooser
 
-`make install` is optional. It puts `obdeskd` and `obctl` in
-`~/.local/bin`, and the three helpers in `~/.local/libexec/obdesk`. Without
-installing, run everything from the checkout; the daemon looks next to its own
-binary first.
+`make install` is optional. It puts `obdeskd`, `obctl`, `obwall`, and
+`tools/cycle-wallpaper` in `~/.local/bin`, and the three helpers in
+`~/.local/libexec/obdesk`. Without installing, run everything from the checkout;
+the daemon looks next to its own binary first.
 
 ## One-time sndiod setup
 
@@ -97,11 +104,17 @@ Start `obdeskd` once per X session, before `exec cwm`. See
 mkdir -p "$HOME/.obdesk"
 OBDESK_DIR="$HOME/dev/obdesk"
 "$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
+"$OBDESK_DIR/tools/cycle-wallpaper" restore
 ```
 
 Replace the path with your checkout. The daemon starts `obhold` and uses
 `obwaitwin` automatically. `OBDESK_HUD`, `OBDESK_HOLD`, and `OBDESK_WAITWIN`
 override the helper paths if needed.
+
+If you already call `cycle-wallpaper` from `~/.xsession`, change that line to
+`cycle-wallpaper restore` so login reapplies the image picked in `obwall`
+instead of advancing to the next one. `etc/xsession.snippet` also shows an
+optional `obwall --cache` warm-up.
 
 There is one theme source: `~/.Xresources`. `obhud` and `xmenu` both read
 `xmenu.font`, `xmenu.foreground`, and `xmenu.background`; `xmenu` also reads
@@ -126,6 +139,7 @@ stops the old daemon and helpers, starts the new daemon, and checks IPC.
 Quick checks:
 
 - `Super+A` opens the audio overlay; `Super+X` opens the display overlay.
+- `Super+W` opens the wallpaper chooser; Enter applies the selected image.
 - `./obctl state` shows `devices`, `apps`, `volume_target`, and
   `preferred_device` as JSON. `./obctl display-state` shows outputs, modes, and
   the current layout. `./obctl notices` shows active launch notices.
@@ -152,6 +166,7 @@ bind-key 4-0   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
 bind-key 4-1   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 1"
 bind-key 4-2   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
 bind-key 4-3   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
+bind-key 4-w   "/absolute/path/to/obdesk/obwall"
 
 bind-key XF86AudioRaiseVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh volup"
 bind-key XF86AudioLowerVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh voldown"
@@ -166,6 +181,46 @@ failure to `~/.obdesk/key.log`; if a binding does nothing, check that log first.
 `make install` changes the helper locations; the bindings still call
 `tools/obdesk-key.sh` from the checkout, so keep the checkout path or copy the
 wrapper as well.
+
+## Wallpapers
+
+`obwall` is a full-screen chooser for the images in `~/Pictures/Wallpaper`. It
+shows a scrolling 3x3 grid of 16:9 thumbnails, marks the wallpaper you are
+currently using, and applies the selected one when you press Enter.
+
+- Arrow keys or `hjkl` move the selection; `Tab` moves right.
+- PageUp/PageDown move a screenful; Home/End jump to the ends.
+- Enter or Space applies the image and closes the chooser.
+- `r` rescans the directory; Escape or `q` closes without applying.
+- The mouse selects with a click and applies with a double-click. The wheel
+  scrolls.
+
+The window covers the monitor under the pointer and is override-redirect, so it
+needs no cwm configuration beyond the key binding. Thumbnails are cached under
+`~/.cache/obwall` and keyed by path, mtime, size, and dimensions, so the first
+open after adding images is slower and later opens are immediate. The chooser
+accepts `jpg`, `jpeg`, `png`, `webp`, `avif`, `heic`, `heif`, and `jxl`.
+
+Applying a wallpaper runs `feh --bg-fill --no-fehbg` and only then writes the
+choice to `~/.local/state/cwm_wallpaper` and `~/.local/state/cwm_wallpaper_idx`.
+`tools/cycle-wallpaper` reads the same files, so the existing cycle bindings and
+the chooser never disagree. To restore the chosen image at login, call
+`cycle-wallpaper restore` from `~/.xsession`:
+
+```
+"$HOME/dev/obdesk/tools/cycle-wallpaper" restore
+```
+
+Copy `tools/cycle-wallpaper` over the older `~/bin/cycle-wallpaper` if you have
+one; the new version adds `restore` and the extra image extensions. `obwall` can
+also warm the cache without opening a window:
+
+```
+./obwall --cache
+```
+
+Use `--list` to print the chooser order, and pass a directory to use a different
+wallpaper collection.
 
 ## Keyboard use in the overlay
 
@@ -442,3 +497,8 @@ The probe file is outside the repository and must not be committed.
   is actually dark. `Super+Shift+X` restores the laptop panel.
 - Layout reassertion is bounded like the audio preferred-device logic. An
   external script that also calls `xrandr` will fight obdesk.
+- `obwall` uses `feh` to apply a wallpaper, so `feh` must be on `PATH`. It only
+  watches one directory and does not recurse into subdirectories.
+- Thumbnails are cached by path, mtime, and size. Replacing an image without
+  changing either, or moving the collection, leaves old cache entries behind;
+  they are ignored rather than cleaned up.

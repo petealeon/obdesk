@@ -8,9 +8,14 @@ CFLAGS += -I$(X11BASE)/include -I$(X11BASE)/include/freetype2 -O2 -Wall
 LDFLAGS += -L$(X11BASE)/lib
 LDLIBS += -lX11 -lXft -lXrender -lfontconfig
 
+# Imlib2 lives under /usr/local on OpenBSD. Override these variables if your
+# headers or libraries are somewhere else.
+IMLIB_CFLAGS ?= -I/usr/local/include
+IMLIB_LIBS ?= -L/usr/local/lib -lImlib2
+
 .PHONY: all install clean test
 
-all: obdeskd obctl obhud obhold obwaitwin
+all: obdeskd obctl obhud obhold obwaitwin obwall
 
 # Plain globs work in both GNU make and OpenBSD bmake. Avoid $(wildcard):
 # bmake has no such function, which would silently drop the Go prerequisites
@@ -32,13 +37,17 @@ obhold: hud/obhold.c
 obwaitwin: hud/obwaitwin.c
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS)
 
+obwall: wall/obwall.c
+	$(CC) $(CFLAGS) $(IMLIB_CFLAGS) -o $@ $< $(LDFLAGS) $(IMLIB_LIBS) -lXrandr $(LDLIBS)
+
 install: all
 	mkdir -p $(BINDIR) $(LIBDIR)
-	cp obdeskd obctl $(BINDIR)/
+	cp obdeskd obctl obwall $(BINDIR)/
+	cp tools/cycle-wallpaper $(BINDIR)/
 	cp obhud obhold obwaitwin $(LIBDIR)/
 
 test:
 	$(GO) test ./...
 
 clean:
-	rm -f obdeskd obctl obhud obhold obwaitwin
+	rm -f obdeskd obctl obhud obhold obwaitwin obwall

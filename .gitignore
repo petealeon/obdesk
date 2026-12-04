@@ -3,6 +3,7 @@
 /obhud
 /obhold
 /obwaitwin
+/obwall
 *.out
 /AGENTS.md
 obdesk-probe.txt

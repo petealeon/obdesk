@@ -6,3 +6,17 @@
 OBDESK_DIR="$HOME/obdesk"
 mkdir -p "$HOME/.obdesk"
 "$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
+
+# Optional: warm the wallpaper chooser's thumbnail cache. Safe to skip when
+# obwall has not been built yet.
+if [ -x "$OBDESK_DIR/obwall" ]; then
+	"$OBDESK_DIR/obwall" --cache >>"$HOME/.obdesk/obwall.log" 2>&1 &
+fi
+
+# Restore the wallpaper picked in obwall at login. Remove any old bare
+# `cycle-wallpaper` line from ~/.xsession or the session will advance past it.
+# On this machine the chooser writes ~/.local/state/cwm_wallpaper, which this
+# script reads.
+if [ -x "$OBDESK_DIR/tools/cycle-wallpaper" ]; then
+	"$OBDESK_DIR/tools/cycle-wallpaper" restore
+fi

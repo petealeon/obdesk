@@ -17,6 +17,11 @@ bind-key XF86Display  "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
 # Blind recovery: turn the laptop panel back on if a TV-only layout goes dark.
 bind-key 4S-x         "/absolute/path/to/obdesk/tools/obdesk-key.sh display-restore"
 
+# Wallpaper chooser. 4-w is Super+W. The existing cycle-wallpaper bindings
+# (Ctrl+Super+. and Ctrl+Super+,) can stay in ~/.cwmrc; both update the same
+# remembered wallpaper state.
+bind-key 4-w   "/absolute/path/to/obdesk/obwall"
+
 # One-key physical device switching. Digits switch directly; d cycles.
 # The number is sndiod's device index, not the row number in the menu.
 bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
@@ -40,6 +45,7 @@ command ob-display "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
 command ob-display-restore "/absolute/path/to/obdesk/tools/obdesk-key.sh display-restore"
 command ob-hud   "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 command ob-dev   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
+command ob-wallpaper "/absolute/path/to/obdesk/obwall"
 
 # Theme: keep one xmenu.* block in ~/.Xresources and load it in ~/.xsession.
 # xmenu and the obdesk HUD both read those resources; there is no obdesk-only

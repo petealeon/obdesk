@@ -128,13 +128,15 @@ On this machine the checkout is `~/dev/obdesk`:
 ```
 cd ~/dev/obdesk
 git pull
+doas pkg_add imlib2 feh   # only needed the first time, for obwall
 make clean
 make
 sh tools/restart-daemon.sh
 ```
 
 `restart-daemon.sh` rebuilds, merges `~/.Xresources` into the live session,
-stops the old daemon and helpers, starts the new daemon, and checks IPC.
+stops the old daemon and helpers, starts the new daemon, and checks IPC. Because
+it runs `make`, install `imlib2` before using it or the build stops there.
 
 Quick checks:
 
@@ -184,9 +186,88 @@ wrapper as well.
 
 ## Wallpapers
 
-`obwall` is a full-screen chooser for the images in `~/Pictures/Wallpaper`. It
-shows a scrolling 3x3 grid of 16:9 thumbnails, marks the wallpaper you are
-currently using, and applies the selected one when you press Enter.
+`obwall` is a full-screen chooser for a directory of images. It shows a
+scrolling 3x3 grid of 16:9 thumbnails, marks the wallpaper you are currently
+using, and applies the selected one when you press Enter.
+
+### Setup
+
+1. Install the dependencies once:
+
+   ```
+   doas pkg_add imlib2 feh
+   ```
+
+2. Build it with the rest of obdesk:
+
+   ```
+   make
+   ```
+
+   `obwall` is built next to `obdeskd`. `make install` also puts it in
+   `~/.local/bin`, along with the updated `cycle-wallpaper`.
+
+3. Point it at your wallpapers. Without an argument it uses
+   `~/Pictures/Wallpaper` if that directory exists, otherwise
+   `~/Pictures/Wallpapers`. It reads only regular files directly in that one
+   directory; subdirectories and hidden files are ignored. Override the
+   location with `OBWALL_DIR` or a directory argument:
+
+   ```
+   OBWALL_DIR="$HOME/Pictures/Wallpaper" ./obwall
+   ./obwall /path/to/wallpapers
+   ```
+
+4. Bind it in `~/.cwmrc` with an absolute path, then reload cwm:
+
+   ```
+   bind-key 4-w "/home/peter/dev/obdesk/obwall"
+   command ob-wallpaper "/home/peter/dev/obdesk/obwall"
+   ```
+
+   The `command` line is optional and adds it to the cwm application menu.
+   cwm does not expand `$HOME`, so use the full path.
+
+5. Keep the cycle bindings in sync. If you have an older
+   `~/bin/cycle-wallpaper`, replace it with the new script. The old version has
+   no `restore` and only knows jpg/png/webp, so its index drifts from obwall
+   once you add AVIF, HEIC, or JXL files:
+
+   ```
+   cp ~/dev/obdesk/tools/cycle-wallpaper ~/bin/cycle-wallpaper
+   chmod +x ~/bin/cycle-wallpaper
+   ```
+
+   The existing `Ctrl+Super+.` / `Ctrl+Super+,` bindings can then stay as they
+   are. If `make install` put the new script in `~/.local/bin` but `~/bin`
+   comes first in your `PATH`, the old copy still wins; copy it as above or
+   point the bindings at the checkout.
+
+6. Restore the choice at login. In `~/.xsession`, replace any bare
+   `cycle-wallpaper` call with:
+
+   ```
+   cycle-wallpaper restore
+   ```
+
+   or call the checkout directly:
+
+   ```
+   "$HOME/dev/obdesk/tools/cycle-wallpaper" restore
+   ```
+
+   A bare `cycle-wallpaper` advances to the next image on every login, which
+   loses the image you picked.
+
+7. Check it before relying on the key binding:
+
+   ```
+   ./obwall --list     # print the scan order and filenames
+   ./obwall --cache    # build every thumbnail once, without opening a window
+   ./obwall            # open the chooser directly
+   ```
+
+### Controls
 
 - Arrow keys or `hjkl` move the selection; `Tab` moves right.
 - PageUp/PageDown move a screenful; Home/End jump to the ends.
@@ -195,32 +276,20 @@ currently using, and applies the selected one when you press Enter.
 - The mouse selects with a click and applies with a double-click. The wheel
   scrolls.
 
+### How it behaves
+
 The window covers the monitor under the pointer and is override-redirect, so it
 needs no cwm configuration beyond the key binding. Thumbnails are cached under
-`~/.cache/obwall` and keyed by path, mtime, size, and dimensions, so the first
-open after adding images is slower and later opens are immediate. The chooser
-accepts `jpg`, `jpeg`, `png`, `webp`, `avif`, `heic`, `heif`, and `jxl`.
+`~/.cache/obwall` (or `$XDG_CACHE_HOME/obwall`) and keyed by path, mtime, size,
+and dimensions, so the first open after adding images is slower and later opens
+are immediate. The chooser accepts `jpg`, `jpeg`, `png`, `webp`, `avif`, `heic`,
+`heif`, and `jxl`.
 
 Applying a wallpaper runs `feh --bg-fill --no-fehbg` and only then writes the
-choice to `~/.local/state/cwm_wallpaper` and `~/.local/state/cwm_wallpaper_idx`.
-`tools/cycle-wallpaper` reads the same files, so the existing cycle bindings and
-the chooser never disagree. To restore the chosen image at login, call
-`cycle-wallpaper restore` from `~/.xsession`:
-
-```
-"$HOME/dev/obdesk/tools/cycle-wallpaper" restore
-```
-
-Copy `tools/cycle-wallpaper` over the older `~/bin/cycle-wallpaper` if you have
-one; the new version adds `restore` and the extra image extensions. `obwall` can
-also warm the cache without opening a window:
-
-```
-./obwall --cache
-```
-
-Use `--list` to print the chooser order, and pass a directory to use a different
-wallpaper collection.
+choice to `~/.local/state/cwm_wallpaper` and `~/.local/state/cwm_wallpaper_idx`
+(or the same names under `$XDG_STATE_HOME`). `tools/cycle-wallpaper` reads the
+same files, so the existing cycle bindings and the chooser never disagree.
+`feh` must be on `PATH`.
 
 ## Keyboard use in the overlay
 
@@ -460,6 +529,26 @@ should be left unbound.
   `~/.obdesk/key.log` has no `obctl display` entry, cwm never ran the binding.
 - **Mirror fails:** the base and mirrored outputs need a mode both support.
   1080p is the usual safe choice.
+- **`Super+W` does nothing:** confirm cwm was reloaded after editing
+  `~/.cwmrc`, and that the binding uses an absolute path to `obwall`. Run
+  `./obwall` from a terminal to see any startup error. The chooser grabs the
+  keyboard while it is open; Escape or `q` releases it.
+- **A tile shows `...` or `unreadable`:** run `./obwall --cache` from the
+  checkout. It prints the file it cannot decode. Check that `imlib2` and the
+  matching loader package are installed. A renamed image still works if
+  Imlib2's content sniffer recognizes it, which is how the AVIF file named
+  `CameroSS.jpg` loads.
+- **The grid is empty:** check that the directory contains regular files with
+  one of the accepted extensions, not subdirectories. Run `./obwall --list` to
+  see what was scanned, or pass the directory explicitly.
+- **Login shows a different wallpaper than the one picked:** `~/.xsession` is
+  probably still calling a bare `cycle-wallpaper`, which advances to the next
+  image. Change it to `cycle-wallpaper restore`, and run
+  `command -v cycle-wallpaper` to confirm that the new script is the one your
+  `PATH` resolves.
+- **Wrong chooser theme:** the chooser reads the same `xmenu.*` resources as the
+  HUD. Check `xrdb -query | grep '^xmenu\.'` and merge `~/.Xresources` as shown
+  in the session snippet.
 
 Diagnostics:
 

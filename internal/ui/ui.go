@@ -35,14 +35,19 @@ func line(label, action string) string {
 	return clean(label) + "\t" + action
 }
 
-// heading draws a border around a non-actionable section label. xmenu has no
-// per-row styling, so the border has to be part of the label itself.
+// info is a visible but non-selectable row. xmenu treats an output of ":" as
+// no output, so arrow keys and mouse clicks skip it.
+func info(label string) string {
+	return line(label, ":")
+}
+
+// heading is a non-selectable section label.
 func heading(label string) string {
-	return line("[ "+label+" ]", "act:none")
+	return info(label)
 }
 
 func indentedHeading(label string) string {
-	return line("   [ "+label+" ]", "act:none")
+	return info("   " + label)
 }
 
 func target(s audio.State) string {
@@ -77,7 +82,7 @@ func Menu(s audio.State) string {
 
 	out = append(out, heading("Output Device"))
 	if len(s.Devices) == 0 {
-		out = append(out, line("  none connected", "act:none"))
+		out = append(out, info("  none connected"))
 	}
 	for i, d := range s.Devices {
 		name := d.Display
@@ -115,7 +120,7 @@ func Menu(s audio.State) string {
 	out = append(out, "")
 	out = append(out, heading("Applications"))
 	if len(s.Apps) == 0 {
-		out = append(out, line("   none playing", "act:none"))
+		out = append(out, info("   none playing"))
 	}
 	for _, app := range s.Apps {
 		marker := "   "
@@ -128,7 +133,7 @@ func Menu(s audio.State) string {
 
 	if s.Err != "" {
 		out = append(out, "")
-		out = append(out, line("Error: "+s.Err, "act:none"))
+		out = append(out, info("Error: "+s.Err))
 	}
 
 	return strings.Join(out, "\n") + "\n"
@@ -195,7 +200,7 @@ func DisplayMenu(s display.State) string {
 
 	out = append(out, heading("Display"))
 	if len(s.Outputs) == 0 {
-		out = append(out, line("   no displays connected", "act:none"))
+		out = append(out, info("   no displays connected"))
 	}
 	for i, o := range s.Outputs {
 		marker := "   "
@@ -204,7 +209,7 @@ func DisplayMenu(s display.State) string {
 		}
 		label := fmt.Sprintf("%d. %s%s (%s)  %s", i+1, marker, o.Name,
 			outputRole(o.Name), displaySummary(s, o))
-		out = append(out, line(label, "act:none"))
+		out = append(out, info(label))
 	}
 
 	internal, hasInternal := display.Internal(s)
@@ -228,7 +233,7 @@ func DisplayMenu(s display.State) string {
 
 	if s.Err != "" {
 		out = append(out, "")
-		out = append(out, line("Error: "+s.Err, "act:none"))
+		out = append(out, info("Error: "+s.Err))
 	}
 
 	return strings.Join(out, "\n") + "\n"
@@ -281,7 +286,7 @@ func addOnOff(out []string, o display.Output, blocker string) []string {
 	}
 	out = append(out, line(onMark+"On", "act:pos:"+o.Name+":on"))
 	if blocker != "" && o.Enabled {
-		out = append(out, line(offMark+"Off ("+blocker+")", "act:none"))
+		out = append(out, info(offMark+"Off ("+blocker+")"))
 	} else {
 		out = append(out, line(offMark+"Off", "act:pos:"+o.Name+":off"))
 	}
@@ -290,7 +295,7 @@ func addOnOff(out []string, o display.Output, blocker string) []string {
 
 func addBaseOff(out []string, o display.Output, blocker string) []string {
 	if blocker != "" {
-		out = append(out, line("   Off ("+blocker+")", "act:none"))
+		out = append(out, info("   Off ("+blocker+")"))
 	} else {
 		out = append(out, line("   Off", "act:pos:"+o.Name+":off"))
 	}
@@ -315,7 +320,7 @@ func positionRow(o display.Output, value, label, blocker string) string {
 		mark = ">> "
 	}
 	if value == display.PosOff && blocker != "" {
-		return line(mark+label+" ("+blocker+")", "act:none")
+		return info(mark + label + " (" + blocker + ")")
 	}
 	return line(mark+label, "act:pos:"+o.Name+":"+value)
 }
@@ -323,12 +328,12 @@ func positionRow(o display.Output, value, label, blocker string) string {
 func addResolutions(out []string, s display.State, o display.Output) []string {
 	out = append(out, indentedHeading("Resolution"))
 	if o.Enabled && o.Position == display.PosMirror {
-		out = append(out, line("     follows "+displayName(s, s.Base), "act:none"))
+		out = append(out, info("     follows "+displayName(s, s.Base)))
 		return out
 	}
 	choices := display.Choices(o)
 	if len(choices) == 0 {
-		out = append(out, line("     no modes reported", "act:none"))
+		out = append(out, info("     no modes reported"))
 		return out
 	}
 

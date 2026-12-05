@@ -36,7 +36,7 @@ func baseState() audio.State {
 func TestMenuLayoutOrderAndTrim(t *testing.T) {
 	got := Menu(baseState())
 
-	order := []string{"[ Output Device ]\tact:none", "[ Master ]\tact:none", "[ Applications ]\tact:none"}
+	order := []string{"Output Device\t:", "Master\t:", "Applications\t:"}
 	last := -1
 	for _, section := range order {
 		i := strings.Index(got, section)
@@ -135,11 +135,16 @@ func TestMenuEmptyStates(t *testing.T) {
 		VolumeTarget: audio.MasterTarget,
 	}
 	got := Menu(s)
-	if !strings.Contains(got, "none connected") {
+	if lineWith(got, "none connected") != "  none connected\t:" {
 		t.Fatalf("menu does not explain an empty device list:\n%s", got)
 	}
-	if !strings.Contains(got, "none playing") {
+	if lineWith(got, "none playing") != "   none playing\t:" {
 		t.Fatalf("menu does not explain an empty app list:\n%s", got)
+	}
+	for _, substr := range []string{"Output Device", "Master", "Applications", "none connected", "none playing"} {
+		if line := lineWith(got, substr); strings.Contains(line, "act:none") {
+			t.Fatalf("non-selectable row still uses act:none: %q", line)
+		}
 	}
 }
 
@@ -221,12 +226,12 @@ func TestDisplayMenuPositionsAndResolutions(t *testing.T) {
 	got := DisplayMenu(displayState())
 
 	for _, want := range []string{
-		"[ Display ]",
-		"1. >> eDP-1 (laptop)",
-		"2.    DP-2-3 (external)",
-		"[ eDP-1 (laptop) ]",
-		"[ DP-2-3 (external) ]",
-		"[ Resolution ]",
+		"Display\t:",
+		"1. >> eDP-1 (laptop)  1920x1080 60.01Hz primary\t:",
+		"2.    DP-2-3 (external)  off\t:",
+		"eDP-1 (laptop)\t:",
+		"DP-2-3 (external)\t:",
+		"   Resolution\t:",
 		">> Above eDP-1",
 		"Mirror eDP-1",
 		"3840x2160 30Hz (4K)",
@@ -238,17 +243,23 @@ func TestDisplayMenuPositionsAndResolutions(t *testing.T) {
 			t.Fatalf("display menu missing %q:\n%s", want, got)
 		}
 	}
+	for _, substr := range []string{"Display\t:", "eDP-1 (laptop)\t:", "DP-2-3 (external)\t:", "   Resolution\t:"} {
+		if line := lineWith(got, substr); strings.Contains(line, "act:none") {
+			t.Fatalf("heading/info row still selectable: %q", line)
+		}
+	}
 }
 
 func TestDisplayMenuProtectsLastOutput(t *testing.T) {
 	s := displayState()
 	s.Outputs = s.Outputs[:1]
 	got := DisplayMenu(s)
-	if lineWith(got, "Off (no external display is on and usable)") == "" {
+	line := lineWith(got, "Off (no external display is on and usable)")
+	if line == "" {
 		t.Fatalf("last output should not be switchable off:\n%s", got)
 	}
-	if lineWith(got, "act:pos:eDP-1:off") != "" {
-		t.Fatalf("last output still offers an off action:\n%s", got)
+	if !strings.HasSuffix(line, "\t:") || strings.Contains(line, "act:pos:eDP-1:off") {
+		t.Fatalf("blocked off row should be non-selectable: %q\n%s", line, got)
 	}
 }
 
@@ -261,11 +272,12 @@ func TestDisplayMenuBlocksUnusableExternal(t *testing.T) {
 	s.Outputs[1].Modes = nil
 
 	got := DisplayMenu(s)
-	if lineWith(got, "Off (no external display is on and usable)") == "" {
+	line := lineWith(got, "Off (no external display is on and usable)")
+	if line == "" {
 		t.Fatalf("laptop off should be blocked for a mode-less external:\n%s", got)
 	}
-	if lineWith(got, "act:pos:eDP-1:off") != "" {
-		t.Fatalf("mode-less external still allows laptop off:\n%s", got)
+	if !strings.HasSuffix(line, "\t:") || strings.Contains(line, "act:pos:eDP-1:off") {
+		t.Fatalf("blocked off row should be non-selectable: %q\n%s", line, got)
 	}
 
 	s.Outputs[1].Modes = []display.Mode{

@@ -7,8 +7,9 @@ OBDESK_DIR="$HOME/obdesk"
 mkdir -p "$HOME/.obdesk"
 "$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
 
-# Optional: warm the wallpaper chooser's thumbnail cache. Safe to skip when
-# obwall has not been built yet.
+# Optional: prebuild every wallpaper thumbnail in the background. obwall only
+# prepares the visible page on demand, so this is a convenience, not a
+# requirement. Safe to skip when obwall has not been built yet.
 if [ -x "$OBDESK_DIR/obwall" ]; then
 	"$OBDESK_DIR/obwall" --cache >>"$HOME/.obdesk/obwall.log" 2>&1 &
 fi

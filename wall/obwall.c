@@ -55,6 +55,12 @@
 #define SCROLL_W	4
 #define SCROLL_GAP	14
 
+/*
+ * Scaled thumbnails are kept as X pixmaps so navigation is a blit instead of
+ * an Imlib2 rescale. A little more than one screenful keeps scrolling cheap.
+ */
+#define TILE_CACHE_MAX	12
+
 struct item {
 	char	path[PATH_LEN];
 	char	name[NAME_LEN];
@@ -62,11 +68,15 @@ struct item {
 	long long mtime;
 	long long size;
 	int	failed;
+	int	thumb_ready;
 };
 
-struct thumb_slot {
+struct tile_entry {
 	int		index;
-	Imlib_Image	image;
+	int		w;
+	int		h;
+	Pixmap		pix;
+	unsigned long	stamp;
 };
 
 static Display	*dpy;
@@ -81,6 +91,8 @@ static Pixmap	 pixmap;
 static int	 pixmap_w;
 static int	 pixmap_h;
 static XftFont	*font;
+static XftDraw	*xftdraw;
+static Drawable	 xft_drawable;
 static XftColor	 fg;
 static XftColor	 dim;
 static XftColor	 accent;
@@ -118,11 +130,14 @@ static int	 tile_h;
 static int	 grid_x;
 static int	 grid_y;
 
-static struct thumb_slot tcache[COLS * ROWS];
+static struct tile_entry tile_cache[TILE_CACHE_MAX];
+static unsigned long tile_stamp;
+static int	 dirty;
 
 static void draw(void);
 static void pump_events(void);
-static void make_all_thumbs(int show_progress);
+static void ensure_visible_thumbs(int show_progress);
+static void dispatch_event(XEvent *ev);
 
 static long long
 now_ms(void)
@@ -324,6 +339,7 @@ scan(void)
 		it->size = (long long)st.st_size;
 		it->failed = 0;
 		cache_name(it);
+		it->thumb_ready = (access(it->thumb, R_OK) == 0);
 		nitems++;
 	}
 	closedir(d);
@@ -415,18 +431,124 @@ make_thumb(struct item *it)
 }
 
 static void
-clear_thumbs(void)
+tile_free(struct tile_entry *t)
+{
+	if (t->pix != 0) {
+		XFreePixmap(dpy, t->pix);
+		t->pix = 0;
+	}
+	t->index = -1;
+	t->w = 0;
+	t->h = 0;
+	t->stamp = 0;
+}
+
+static void
+tile_clear(void)
 {
 	int i;
 
-	for (i = 0; i < COLS * ROWS; i++) {
-		if (tcache[i].image != NULL) {
-			imlib_context_set_image(tcache[i].image);
-			imlib_free_image_and_decache();
-			tcache[i].image = NULL;
-		}
-		tcache[i].index = -1;
+	for (i = 0; i < TILE_CACHE_MAX; i++)
+		tile_free(&tile_cache[i]);
+}
+
+static struct tile_entry *
+tile_lookup(int idx, int w, int h)
+{
+	int i;
+
+	for (i = 0; i < TILE_CACHE_MAX; i++) {
+		if (tile_cache[i].pix != 0 &&
+		    tile_cache[i].index == idx &&
+		    tile_cache[i].w == w && tile_cache[i].h == h)
+			return &tile_cache[i];
 	}
+	return NULL;
+}
+
+static struct tile_entry *
+tile_slot(void)
+{
+	struct tile_entry *best;
+	int i;
+
+	best = NULL;
+	for (i = 0; i < TILE_CACHE_MAX; i++) {
+		if (tile_cache[i].pix == 0)
+			return &tile_cache[i];
+		if (best == NULL || tile_cache[i].stamp < best->stamp)
+			best = &tile_cache[i];
+	}
+	return best;
+}
+
+/*
+ * Return a pixmap of the wallpaper at the requested tile size, loading and
+ * scaling its cached thumbnail only on a miss. Keeping these around means a
+ * selection change is a handful of XCopyArea calls, not nine Imlib2 resizes.
+ */
+static Pixmap
+tile_get(int idx, int w, int h)
+{
+	struct tile_entry *t;
+	struct item *it;
+	Imlib_Image img;
+	Pixmap p;
+
+	if (idx < 0 || idx >= nitems || w <= 0 || h <= 0)
+		return 0;
+
+	t = tile_lookup(idx, w, h);
+	if (t != NULL) {
+		t->stamp = ++tile_stamp;
+		return t->pix;
+	}
+
+	it = &items[idx];
+	if (!it->thumb_ready)
+		return 0;
+
+	img = imlib_load_image(it->thumb);
+	if (img == NULL) {
+		/* A corrupt cache entry is rebuilt once from the source. */
+		unlink(it->thumb);
+		it->thumb_ready = 0;
+		if (it->failed)
+			return 0;
+		if (make_thumb(it) != 0) {
+			it->failed = 1;
+			return 0;
+		}
+		it->thumb_ready = 1;
+		img = imlib_load_image(it->thumb);
+		if (img == NULL) {
+			it->failed = 1;
+			return 0;
+		}
+	}
+
+	p = XCreatePixmap(dpy, win, (unsigned)w, (unsigned)h, depth);
+	if (p == 0) {
+		imlib_context_set_image(img);
+		imlib_free_image_and_decache();
+		return 0;
+	}
+	XSetForeground(dpy, gc, tilebg.pixel);
+	XFillRectangle(dpy, p, gc, 0, 0, (unsigned)w, (unsigned)h);
+
+	imlib_context_set_drawable(p);
+	imlib_context_set_image(img);
+	imlib_render_image_on_drawable_at_size(0, 0, w, h);
+	imlib_free_image_and_decache();
+
+	t = tile_slot();
+	tile_free(t);
+	t->index = idx;
+	t->w = w;
+	t->h = h;
+	t->pix = p;
+	t->stamp = ++tile_stamp;
+	return p;
 }
 
 static const char *
@@ -547,7 +669,6 @@ init_x(void)
 	int y;
 	int w;
 	int h;
-	int i;
 
 	dpy = XOpenDisplay(NULL);
 	if (dpy == NULL) {
@@ -625,11 +746,6 @@ init_x(void)
 		fprintf(stderr, "obwall: could not grab keyboard\n");
 	XSetInputFocus(dpy, win, RevertToPointerRoot, CurrentTime);
 
-	for (i = 0; i < COLS * ROWS; i++) {
-		tcache[i].index = -1;
-		tcache[i].image = NULL;
-	}
-
 	imlib_context_set_display(dpy);
 	imlib_context_set_visual(visual);
 	imlib_context_set_colormap(cmap);
@@ -641,6 +757,11 @@ ensure_pixmap(void)
 {
 	if (pixmap != 0 && pixmap_w == winw && pixmap_h == winh)
 		return;
+	if (xftdraw != NULL) {
+		XftDrawDestroy(xftdraw);
+		xftdraw = NULL;
+		xft_drawable = 0;
+	}
 	if (pixmap != 0) {
 		XFreePixmap(dpy, pixmap);
 		pixmap = 0;
@@ -754,43 +875,24 @@ draw_centered_text(XftDraw *xd, const XftColor *color, int x, int y,
 }
 
 static void
-draw_thumbnail_cell(XftDraw *xd, int cell, int idx, int x, int y,
-    int w, int h)
+draw_thumbnail_cell(XftDraw *xd, int idx, int x, int y, int w, int h)
 {
 	struct item *it;
-	Imlib_Image img;
+	Pixmap tp;
 
 	it = &items[idx];
+	tp = tile_get(idx, w, h);
+	if (tp != 0) {
+		XCopyArea(dpy, tp, pixmap, gc, 0, 0,
+		    (unsigned)w, (unsigned)h, x, y);
+		return;
+	}
+
 	fill_rect(x, y, w, h, tilebg.pixel);
-	if (it->failed) {
+	if (it->failed)
 		draw_centered_text(xd, &dim, x, y, w, h, "unreadable");
-		return;
-	}
-	if (access(it->thumb, R_OK) != 0) {
+	else
 		draw_centered_text(xd, &dim, x, y, w, h, "...");
-		return;
-	}
-
-	if (tcache[cell].index != idx || tcache[cell].image == NULL) {
-		if (tcache[cell].image != NULL) {
-			imlib_context_set_image(tcache[cell].image);
-			imlib_free_image_and_decache();
-			tcache[cell].image = NULL;
-		}
-		tcache[cell].index = -1;
-		img = imlib_load_image(it->thumb);
-		if (img == NULL) {
-			unlink(it->thumb);
-			draw_centered_text(xd, &dim, x, y, w, h, "...");
-			return;
-		}
-		tcache[cell].image = img;
-		tcache[cell].index = idx;
-	}
-
-	imlib_context_set_drawable(pixmap);
-	imlib_context_set_image(tcache[cell].image);
-	imlib_render_image_on_drawable_at_size(x, y, w, h);
 }
 
 static void
@@ -917,7 +1019,13 @@ draw(void)
 	if (grid_y < content_top)
 		grid_y = content_top;
 
-	xd = XftDrawCreate(dpy, pixmap, visual, cmap);
+	if (xftdraw == NULL || xft_drawable != pixmap) {
+		if (xftdraw != NULL)
+			XftDrawDestroy(xftdraw);
+		xftdraw = XftDrawCreate(dpy, pixmap, visual, cmap);
+		xft_drawable = pixmap;
+	}
+	xd = xftdraw;
 	if (xd == NULL)
 		return;
 
@@ -944,7 +1052,7 @@ draw(void)
 		ty = grid_y + row * (tile_h + GAP);
 		if (idx >= nitems)
 			continue;
-		draw_thumbnail_cell(xd, i, idx, tx, ty, tile_w, tile_h);
+		draw_thumbnail_cell(xd, idx, tx, ty, tile_w, tile_h);
 		if (idx == selected)
 			border_rect(tx, ty, tile_w, tile_h, 3, accent.pixel);
 		else
@@ -1003,7 +1111,6 @@ draw(void)
 	}
 	draw_text(xd, &dim, controls_x, baseline, controls);
 
-	XftDrawDestroy(xd);
 	XCopyArea(dpy, pixmap, win, gc, 0, 0, winw, winh, 0, 0);
 	XFlush(dpy);
 }
@@ -1016,7 +1123,7 @@ select_index(int idx)
 		top_row = 0;
 		status_text[0] = '\0';
 		status_error = 0;
-		draw();
+		dirty = 1;
 		return;
 	}
 	if (idx < 0)
@@ -1027,7 +1134,7 @@ select_index(int idx)
 	status_text[0] = '\0';
 	status_error = 0;
 	ensure_visible();
-	draw();
+	dirty = 1;
 }
 
 static void
@@ -1085,7 +1192,7 @@ move_page(int dir)
 	ensure_visible();
 	status_text[0] = '\0';
 	status_error = 0;
-	draw();
+	dirty = 1;
 }
 
 static int
@@ -1186,13 +1293,14 @@ apply_selected(void)
 	snprintf(status_text, sizeof(status_text), "Applying %s",
 	    items[selected].name);
 	status_error = 0;
+	ensure_visible_thumbs(0);
 	draw();
 	XFlush(dpy);
 
 	if (apply_path(items[selected].path, err, sizeof(err)) != 0) {
 		snprintf(status_text, sizeof(status_text), "%s", err);
 		status_error = 1;
-		draw();
+		dirty = 1;
 		return;
 	}
 	if (write_state(selected) != 0)
@@ -1270,7 +1378,7 @@ rescan(void)
 	keep[0] = '\0';
 	if (nitems > 0)
 		copy_string(keep, sizeof(keep), items[selected].path);
-	clear_thumbs();
+	tile_clear();
 	if (scan() != 0) {
 		nitems = 0;
 		selected = 0;
@@ -1278,7 +1386,7 @@ rescan(void)
 		snprintf(status_text, sizeof(status_text),
 		    "Cannot read %s", wall_dir);
 		status_error = 1;
-		draw();
+		dirty = 1;
 		return;
 	}
 	selected = 0;
@@ -1295,12 +1403,10 @@ rescan(void)
 	ensure_visible();
 	status_text[0] = '\0';
 	status_error = 0;
-	draw();
 	preparing = 1;
-	make_all_thumbs(1);
+	ensure_visible_thumbs(1);
 	preparing = 0;
-	if (!quit)
-		draw();
+	dirty = 1;
 }
 
 static void
@@ -1370,72 +1476,96 @@ handle_key(XKeyEvent *kev)
 }
 
 static void
+dispatch_event(XEvent *ev)
+{
+	switch (ev->type) {
+	case Expose:
+		if (ev->xexpose.count == 0)
+			dirty = 1;
+		break;
+	case KeyPress:
+		handle_key(&ev->xkey);
+		break;
+	case ButtonPress:
+		handle_button(&ev->xbutton);
+		break;
+	case ConfigureNotify:
+		if (ev->xconfigure.width != winw ||
+		    ev->xconfigure.height != winh) {
+			winw = ev->xconfigure.width;
+			winh = ev->xconfigure.height;
+			tile_clear();
+			dirty = 1;
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static void
 pump_events(void)
 {
 	XEvent ev;
 
 	while (XPending(dpy) > 0) {
 		XNextEvent(dpy, &ev);
-		switch (ev.type) {
-		case Expose:
-			if (ev.xexpose.count == 0)
-				draw();
-			break;
-		case KeyPress:
-			handle_key(&ev.xkey);
-			break;
-		case ButtonPress:
-			handle_button(&ev.xbutton);
-			break;
-		case ConfigureNotify:
-			if (ev.xconfigure.width != winw ||
-			    ev.xconfigure.height != winh) {
-				winw = ev.xconfigure.width;
-				winh = ev.xconfigure.height;
-				draw();
-			}
-			break;
-		default:
-			break;
-		}
+		dispatch_event(&ev);
 	}
 }
 
+/*
+ * Generate thumbnails for the visible page first. Images further down the
+ * list are generated as they scroll into view, or by `obwall --cache` from the
+ * X session. This keeps a large library from blocking the first frame.
+ */
 static void
-make_all_thumbs(int show_progress)
+ensure_visible_thumbs(int show_progress)
 {
-	int attempted;
+	int done;
+	int end;
 	int failed;
 	int i;
 	int missing;
+	int start;
 
 	if (nitems == 0)
 		return;
+
+	start = top_row * COLS;
+	if (start >= nitems)
+		return;
+	end = start + COLS * ROWS;
+	if (end > nitems)
+		end = nitems;
+
 	missing = 0;
-	for (i = 0; i < nitems; i++) {
-		if (access(items[i].thumb, R_OK) != 0)
+	for (i = start; i < end; i++) {
+		if (!items[i].thumb_ready && !items[i].failed)
 			missing++;
 	}
 	if (missing == 0)
 		return;
 
-	attempted = 0;
+	done = 0;
 	failed = 0;
-	for (i = 0; i < nitems; i++) {
-		if (access(items[i].thumb, R_OK) == 0)
+	for (i = start; i < end; i++) {
+		if (items[i].thumb_ready || items[i].failed)
 			continue;
-		attempted++;
+		done++;
 		if (show_progress) {
 			snprintf(status_text, sizeof(status_text),
-			    "Preparing thumbnails  %d / %d", attempted,
-			    missing);
+			    "Preparing thumbnails  %d / %d", done, missing);
 			status_error = 0;
 			draw();
 			pump_events();
 			if (quit)
 				return;
 		}
-		if (make_thumb(&items[i]) != 0) {
+		if (make_thumb(&items[i]) == 0) {
+			items[i].thumb_ready = 1;
+		} else {
+			items[i].failed = 1;
 			failed++;
 			fprintf(stderr, "obwall: cannot read %s\n",
 			    items[i].path);
@@ -1444,7 +1574,6 @@ make_all_thumbs(int show_progress)
 	if (show_progress) {
 		status_text[0] = '\0';
 		status_error = 0;
-		draw();
 	}
 	if (failed > 0)
 		fprintf(stderr, "obwall: %d thumbnail(s) failed\n", failed);
@@ -1515,10 +1644,14 @@ initial_selection(void)
 static void
 cleanup(void)
 {
-	clear_thumbs();
 	if (dpy == NULL)
 		return;
+	tile_clear();
 	XUngrabKeyboard(dpy, CurrentTime);
+	if (xftdraw != NULL) {
+		XftDrawDestroy(xftdraw);
+		xftdraw = NULL;
+	}
 	if (pixmap != 0) {
 		XFreePixmap(dpy, pixmap);
 		pixmap = 0;
@@ -1609,9 +1742,11 @@ main(int argc, char **argv)
 	if (cache) {
 		failed = 0;
 		for (i = 0; i < nitems; i++) {
-			if (access(items[i].thumb, R_OK) == 0)
+			if (items[i].thumb_ready)
 				continue;
-			if (make_thumb(&items[i]) != 0) {
+			if (make_thumb(&items[i]) == 0) {
+				items[i].thumb_ready = 1;
+			} else {
 				failed++;
 				fprintf(stderr, "obwall: cannot read %s\n",
 				    items[i].path);
@@ -1625,38 +1760,30 @@ main(int argc, char **argv)
 
 	init_x();
 	initial_selection();
-	draw();
 	preparing = 1;
-	make_all_thumbs(1);
+	ensure_visible_thumbs(1);
 	preparing = 0;
-	if (!quit)
+	if (!quit) {
+		ensure_visible_thumbs(0);
 		draw();
+		dirty = 0;
+	}
 
 	while (!quit) {
 		XEvent ev;
 
 		XNextEvent(dpy, &ev);
-		switch (ev.type) {
-		case Expose:
-			if (ev.xexpose.count == 0)
-				draw();
+		dispatch_event(&ev);
+		while (!quit && XPending(dpy) > 0) {
+			XNextEvent(dpy, &ev);
+			dispatch_event(&ev);
+		}
+		if (quit)
 			break;
-		case KeyPress:
-			handle_key(&ev.xkey);
-			break;
-		case ButtonPress:
-			handle_button(&ev.xbutton);
-			break;
-		case ConfigureNotify:
-			if (ev.xconfigure.width != winw ||
-			    ev.xconfigure.height != winh) {
-				winw = ev.xconfigure.width;
-				winh = ev.xconfigure.height;
-				draw();
-			}
-			break;
-		default:
-			break;
+		if (dirty) {
+			ensure_visible_thumbs(0);
+			draw();
+			dirty = 0;
 		}
 	}
 

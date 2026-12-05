@@ -281,9 +281,11 @@ using, and applies the selected one when you press Enter.
 The window covers the monitor under the pointer and is override-redirect, so it
 needs no cwm configuration beyond the key binding. Thumbnails are cached under
 `~/.cache/obwall` (or `$XDG_CACHE_HOME/obwall`) and keyed by path, mtime, size,
-and dimensions, so the first open after adding images is slower and later opens
-are immediate. The chooser accepts `jpg`, `jpeg`, `png`, `webp`, `avif`, `heic`,
-`heif`, and `jxl`.
+and dimensions. On a cold cache the chooser prepares only the visible page
+first, then fills in other rows as they scroll into view, so a large folder does
+not delay the first frame. `obwall --cache` prebuilds the whole cache, and later
+opens reuse it immediately. The chooser accepts `jpg`, `jpeg`, `png`, `webp`,
+`avif`, `heic`, `heif`, and `jxl`.
 
 Applying a wallpaper runs `feh --bg-fill --no-fehbg` and only then writes the
 choice to `~/.local/state/cwm_wallpaper` and `~/.local/state/cwm_wallpaper_idx`

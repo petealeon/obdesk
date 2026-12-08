@@ -61,6 +61,9 @@ The wallpaper chooser also needs Imlib2 and `feh`:
 doas pkg_add imlib2 feh
 ```
 
+The optional file picker, `fpicker`, is written in Odin. Everything else
+builds without an Odin installation.
+
 ## Build
 
 ```
@@ -77,6 +80,9 @@ This builds:
 - `obhold` - keeps sndiod's controls available when nothing is playing
 - `obwaitwin` - waits for a launched application's first window
 - `obwall` - the full-screen wallpaper chooser
+
+`fpicker`, the file picker, is Odin-only and is not part of `make`. Build it
+separately with `make fpicker`; see [File picker](#file-picker).
 
 `make install` is optional. It puts `obdeskd`, `obctl`, `obwall`, and
 `tools/cycle-wallpaper` in `~/.local/bin`, and the three helpers in
@@ -295,6 +301,105 @@ choice to `~/.local/state/cwm_wallpaper` and `~/.local/state/cwm_wallpaper_idx`
 (or the same names under `$XDG_STATE_HOME`). `tools/cycle-wallpaper` reads the
 same files, so the existing cycle bindings and the chooser never disagree.
 `feh` must be on `PATH`.
+
+## File picker
+
+`fpicker` is a small keyboard-first file picker for the same X session. It
+browses only `$HOME`, prints the chosen paths, and can run a command with them.
+It reuses the `xmenu.*` resources, so it matches the menus and the HUD without
+another theme file.
+
+### Build
+
+Odin is needed only for this tool:
+
+```
+make fpicker
+```
+
+That writes `./fpicker` next to the other binaries. `make install-fpicker` also
+copies it to `~/.local/bin`. The build script adds the Xenocara library path on
+OpenBSD automatically.
+
+### Run
+
+```
+./fpicker                       # start in $HOME
+./fpicker "$HOME/Documents"     # start in a directory under $HOME
+./fpicker --print0 | xargs -0   # NUL-separated output
+./fpicker --exec 'mpv %f'       # run a command on the choice
+```
+
+A starting directory outside `$HOME` is refused. With no `--print0` or
+`--exec`, Enter prints the chosen paths one per line. If nothing is marked,
+the row under the cursor is used.
+
+`--exec` substitutes placeholders before running the command through
+`/bin/sh -c`:
+
+- `%f` - the path under the cursor, or the first marked path
+- `%F` - every marked path, or the current row if nothing is marked
+- `%d` - the current directory
+- `%%` - a literal `%`
+
+Each substituted path is single-quoted. If the command has no placeholder, the
+chosen paths are appended.
+
+### Controls
+
+- Up/Down move; PageUp/PageDown move a screenful; Home/End jump to the ends.
+- Type to filter the current directory. Matching is a case-insensitive
+  substring of the file name.
+- Tab marks or unmarks the current row.
+- Backspace edits the filter, or goes to the parent directory when the filter
+  is empty. It stops at `$HOME`.
+- Enter opens a directory, or chooses files and exits.
+- `>` opens the action prompt; type a command and press Enter.
+- Ctrl+O shows or hides dotfiles.
+- Escape clears the filter, then quits. Ctrl+C and Ctrl+Q quit from anywhere.
+- The mouse selects with a click and opens with a double-click; the wheel
+  scrolls.
+
+Marks are per directory: changing directory clears them, because the output is
+always relative to the directory on screen.
+
+### Toggle from cwm
+
+The window is override-redirect, so it needs no cwm rules. `fpicker toggle` is
+a one-line client that hides or shows the running instance:
+
+```
+./fpicker toggle
+```
+
+Bind it with an absolute path, because cwm does not expand `$HOME`:
+
+```
+bind-key C-slash "/home/you/dev/obdesk/fpicker toggle"
+```
+
+cwm grabs `Ctrl+/` globally, so the picker never receives that key; the
+binding runs the toggle client instead. The picker must already be running.
+If the client cannot find the socket it prints `is fpicker running?`.
+
+To start the picker with an action from cwm, use the wrapper. cwm splits a
+`bind-key` command on whitespace and does not process quotes, so `--exec '...'`
+cannot be written directly in `~/.cwmrc`:
+
+```
+bind-key 4-p "/home/you/dev/obdesk/tools/fpicker-exec.sh mpv"
+```
+
+`tools/fpicker-exec.sh` runs the picker with `--exec` and appends the chosen
+paths to the command.
+
+### Confinement
+
+On OpenBSD the picker unveils `$HOME` read-only, plus `/usr` and `/etc` for
+locale and font data, then pledges `stdio rpath unix proc exec`. It never opens
+user files for writing. `execve` drops unveils, so a command started by
+`--exec` runs with the normal filesystem view. Browsing is also clamped to
+`$HOME` in the UI, including Backspace at the top.
 
 ## Keyboard use in the overlay
 

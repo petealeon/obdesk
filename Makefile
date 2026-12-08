@@ -1,5 +1,6 @@
 GO ?= go
 CC ?= cc
+ODIN ?= odin
 X11BASE ?= /usr/X11R6
 BINDIR ?= $(HOME)/.local/bin
 LIBDIR ?= $(HOME)/.local/libexec/obdesk
@@ -13,7 +14,7 @@ LDLIBS += -lX11 -lXft -lXrender -lfontconfig
 IMLIB_CFLAGS ?= -I/usr/local/include
 IMLIB_LIBS ?= -L/usr/local/lib -lImlib2
 
-.PHONY: all install clean test
+.PHONY: all install clean test fpicker install-fpicker
 
 all: obdeskd obctl obhud obhold obwaitwin obwall
 
@@ -40,6 +41,15 @@ obwaitwin: hud/obwaitwin.c
 obwall: wall/obwall.c
 	$(CC) $(CFLAGS) $(IMLIB_CFLAGS) -o $@ $< $(LDFLAGS) $(IMLIB_LIBS) -lXrandr $(LDLIBS)
 
+# fpicker is Odin-only, so it is not part of `all`. The rest of obdesk builds
+# without an Odin installation.
+fpicker:
+	ODIN=$(ODIN) sh cmd/fpicker/build.sh
+
+install-fpicker: fpicker
+	mkdir -p $(BINDIR)
+	cp fpicker $(BINDIR)/
+
 install: all
 	mkdir -p $(BINDIR) $(LIBDIR)
 	cp obdeskd obctl obwall $(BINDIR)/
@@ -50,4 +60,4 @@ test:
 	$(GO) test ./...
 
 clean:
-	rm -f obdeskd obctl obhud obhold obwaitwin obwall
+	rm -f obdeskd obctl obhud obhold obwaitwin obwall fpicker

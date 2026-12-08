@@ -22,6 +22,17 @@ bind-key 4S-x         "/absolute/path/to/obdesk/tools/obdesk-key.sh display-rest
 # remembered wallpaper state.
 bind-key 4-w   "/absolute/path/to/obdesk/obwall"
 
+# File picker. Build it with `make fpicker`. cwm grabs Ctrl+/ globally, so the
+# binding runs the toggle client; the running picker never sees the key.
+# `fpicker toggle` only has an effect while the picker is already open, so this
+# is a hide/show key, not a launcher.
+bind-key C-slash "/absolute/path/to/obdesk/fpicker toggle"
+
+# Launch the picker and hand the chosen files to a command. The wrapper exists
+# because cwm splits bind-key commands on whitespace and does not process
+# quotes, so --exec '...' cannot be written here directly. 4-p is Super+P.
+bind-key 4-p "/absolute/path/to/obdesk/tools/fpicker-exec.sh mpv"
+
 # One-key physical device switching. Digits switch directly; d cycles.
 # The number is sndiod's device index, not the row number in the menu.
 bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
@@ -46,6 +57,7 @@ command ob-display-restore "/absolute/path/to/obdesk/tools/obdesk-key.sh display
 command ob-hud   "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
 command ob-dev   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
 command ob-wallpaper "/absolute/path/to/obdesk/obwall"
+command ob-pick-files "/absolute/path/to/obdesk/tools/fpicker-exec.sh mpv"
 
 # Theme: keep one xmenu.* block in ~/.Xresources and load it in ~/.xsession.
 # xmenu and the obdesk HUD both read those resources; there is no obdesk-only

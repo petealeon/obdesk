@@ -4,6 +4,7 @@
 /obhold
 /obwaitwin
 /obwall
+/fpicker
 *.out
 /AGENTS.md
 obdesk-probe.txt

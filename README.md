@@ -321,6 +321,29 @@ That writes `./fpicker` next to the other binaries. `make install-fpicker` also
 copies it to `~/.local/bin`. The build script adds the Xenocara library path on
 OpenBSD automatically.
 
+### Update on OpenBSD
+
+On this machine the checkout is `~/dev/obdesk`. After pulling the latest code:
+
+```sh
+cd ~/dev/obdesk
+git pull
+make fpicker
+```
+
+Make sure `~/.cwmrc` contains the toggle binding, then reload cwm:
+
+```
+bind-key C-slash "/home/you/dev/obdesk/fpicker toggle"
+```
+
+Use the absolute path to the checkout; on this machine it is
+`/home/peter/dev/obdesk`. `Ctrl+/` hides the running picker; pressing it again
+shows and focuses it. The picker must already be running, so start it once
+from a terminal or the `Super+P` wrapper before using the toggle key. Use the
+test checklist below to verify close, move, resize, grouping, and the first
+paint.
+
 ### Run
 
 ```

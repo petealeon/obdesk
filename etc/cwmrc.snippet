@@ -22,10 +22,15 @@ bind-key 4S-x         "/absolute/path/to/obdesk/tools/obdesk-key.sh display-rest
 # remembered wallpaper state.
 bind-key 4-w   "/absolute/path/to/obdesk/obwall"
 
-# File picker. Build it with `make fpicker`. cwm grabs Ctrl+/ globally, so the
-# binding runs the toggle client; the running picker never sees the key.
-# `fpicker toggle` only has an effect while the picker is already open, so this
-# is a hide/show key, not a launcher.
+# File picker. Build it with `make fpicker`. It is a normal cwm-managed window:
+# close it with CM-x (Ctrl+Alt+x), move with M-M1 (Alt+Left-drag), resize with
+# M-M2 (Alt+Middle-drag), and group it with CM-g (Ctrl+Alt+g). Uncomment the
+# autogroup line to put new picker windows in group 1 automatically.
+#autogroup 1 fpicker
+#
+# cwm grabs Ctrl+/ globally, so the binding runs the toggle client; the running
+# picker never sees the key. `fpicker toggle` only has an effect while the
+# picker is already open, so this is a hide/show key, not a launcher.
 bind-key C-slash "/absolute/path/to/obdesk/fpicker toggle"
 
 # Launch the picker and hand the chosen files to a command. The wrapper exists

@@ -53,11 +53,13 @@ App :: struct {
 	last_click:   xlib.Time,
 	last_row:     int,
 	mapped:       bool,
+	activated:    bool,
 	win_x:        int,
 	win_y:        int,
 	win_w:        int,
 	win_h:        int,
 	close_atom:   xlib.Atom,
+	active_atom:  xlib.Atom,
 
 	print0:    bool,
 	exec_cmd:  string,
@@ -150,6 +152,11 @@ main :: proc() {
 	_ = posix.signal(.SIGPIPE, auto_cast posix.SIG_IGN)
 
 	sandbox_start(home)
+
+	// Paint before mapping so the first frame is already populated, and let
+	// MapNotify / Expose repaint once cwm has placed the window.
+	draw()
+	show_window()
 	event_loop()
 }
 
@@ -178,9 +185,8 @@ init_x :: proc() -> c.int {
 
 	wa: xlib.XSetWindowAttributes
 	wa.background_pixel = uint(app.bg.pixel)
-	// An unmanaged, always-focused picker. cwm must not reparent or move it;
-	// `fpicker toggle` owns show/hide, not the window manager.
-	wa.override_redirect = true
+	// A normal, managed cwm window: cwm owns placement, focus, close/move/resize
+	// and group membership. `fpicker toggle` asks cwm to hide/show it.
 	wa.event_mask = xlib.EventMask{
 		.KeyPress, .Exposure, .StructureNotify, .FocusChange,
 		.ButtonPress, .ButtonRelease, .PointerMotion,
@@ -189,31 +195,39 @@ init_x :: proc() -> c.int {
 		app.dpy, app.root, c.int(app.win_x), c.int(app.win_y),
 		u32(app.win_w), u32(app.win_h), 1,
 		xlib.DefaultDepth(app.dpy, app.screen), xlib.WindowClass.InputOutput, app.visual,
-		xlib.WindowAttributeMask{.CWBackPixel, .CWEventMask, .CWOverrideRedirect}, &wa,
+		xlib.WindowAttributeMask{.CWBackPixel, .CWEventMask}, &wa,
 	)
 
 	xlib.StoreName(app.dpy, app.win, "fpicker")
 	class := xlib.XClassHint{res_name = "fpicker", res_class = "fpicker"}
 	xlib.SetClassHint(app.dpy, app.win, &class)
 
-	// Keep cwm from moving the window when it is unmapped and mapped again.
-	hints := xlib.AllocSizeHints()
-	hints.flags = xlib.SizeHints{.USSize, .USPosition}
+	// Ask cwm to place the picker where we want it, and keep it usable when
+	// the user resizes it. cwm honours USPosition for new windows.
+	hints: xlib.XSizeHints
+	hints.flags = xlib.SizeHints{.USSize, .USPosition, .PMinSize}
 	hints.x = c.int(app.win_x)
 	hints.y = c.int(app.win_y)
 	hints.width = c.int(app.win_w)
 	hints.height = c.int(app.win_h)
-	xlib.SetWMNormalHints(app.dpy, app.win, hints)
+	hints.min_width = 360
+	hints.min_height = 220
+	xlib.SetWMNormalHints(app.dpy, app.win, &hints)
+
+	// InputHint lets cwm give the picker keyboard focus directly; StateHint
+	// tells cwm the initial state is normal (visible).
+	wm_hints: xlib.XWMHints
+	wm_hints.flags = xlib.WMHints{.InputHint, .StateHint}
+	wm_hints.input = true
+	wm_hints.initial_state = .NormalState
+	xlib.SetWMHints(app.dpy, app.win, &wm_hints)
 
 	app.close_atom = xlib.InternAtom(app.dpy, "WM_DELETE_WINDOW", false)
 	atom := app.close_atom
 	xlib.SetWMProtocols(app.dpy, app.win, &atom, 1)
+	app.active_atom = xlib.InternAtom(app.dpy, "_NET_ACTIVE_WINDOW", false)
 
 	app.xft = DrawCreate(app.dpy, app.win, app.visual, app.cmap)
-	xlib.MapRaised(app.dpy, app.win)
-	xlib.Sync(app.dpy, false)
-	focus_window()
-	app.mapped = true
 	return 0
 }
 
@@ -380,7 +394,7 @@ visible_rows :: proc() -> int {
 	pad := 8
 	lineh := int(app.font.height) + 4
 	header := 2 * lineh + 2 * pad
-	rows := (app.win_h - header - lineh - pad) / lineh
+	rows := (app.win_h - header - 2 * lineh - pad) / lineh
 	return max(1, rows)
 }
 
@@ -423,7 +437,20 @@ handle_event :: proc(ev: ^xlib.XEvent) {
 	case .KeyPress:
 		handle_key(ev)
 	case .Expose:
+		if ev.xexpose.count == 0 {
+			draw()
+		}
+	case .MapNotify:
+		app.mapped = true
+		// cwm has managed and mapped us. Ask it to make the picker current as
+		// well, so CM-x closes this window rather than the previous one.
+		if !app.activated {
+			app.activated = true
+			request_activate()
+		}
 		draw()
+	case .UnmapNotify:
+		app.mapped = false
 	case .ConfigureNotify:
 		app.win_w = int(ev.xconfigure.width)
 		app.win_h = int(ev.xconfigure.height)
@@ -658,24 +685,43 @@ toggle_selection :: proc() {
 	}
 }
 
+show_window :: proc() {
+	_ = xlib.MapRaised(app.dpy, app.win)
+	app.mapped = true
+	xlib.Flush(app.dpy)
+}
+
 toggle_window :: proc() {
 	if app.mapped {
-		xlib.UnmapWindow(app.dpy, app.win)
+		// Ask cwm to hide the client. cwm keeps it in its client list and sets
+		// CLIENT_HIDDEN, so showing it again does not look like a new window.
 		app.mapped = false
+		_ = xlib.IconifyWindow(app.dpy, app.win, app.screen)
 	} else {
-		xlib.MapRaised(app.dpy, app.win)
-		xlib.Sync(app.dpy, false)
-		focus_window()
 		app.mapped = true
+		request_activate()
 	}
 	xlib.Flush(app.dpy)
 }
 
-// XSetInputFocus on a window that is not viewable yet is a BadMatch, so make
-// sure the map has been processed first.
-focus_window :: proc() {
-	xlib.SetInputFocus(app.dpy, app.win, xlib.FocusRevert.RevertToParent, xlib.CurrentTime)
-	xlib.Sync(app.dpy, false)
+// Send the EWMH activate request to the root window. cwm handles it with
+// client_show(), which maps the window and warps the pointer into it.
+request_activate :: proc() {
+	ev: xlib.XEvent
+	ev.xclient.type = .ClientMessage
+	ev.xclient.send_event = true
+	ev.xclient.display = app.dpy
+	ev.xclient.window = app.win
+	ev.xclient.message_type = app.active_atom
+	ev.xclient.format = 32
+	ev.xclient.data.l[0] = 1 // source indication: a normal application
+	ev.xclient.data.l[1] = xlib.CurrentTime
+	ev.xclient.data.l[2] = 0
+	_ = xlib.SendEvent(
+		app.dpy, app.root, false,
+		xlib.EventMask{.SubstructureRedirect, .SubstructureNotify}, &ev,
+	)
+	xlib.Flush(app.dpy)
 }
 
 chosen_paths :: proc() -> []string {
@@ -797,8 +843,13 @@ draw :: proc() {
 
 	draw_text(pad, baseline, app.cwd, &app.accent)
 	filter := string(app.filter_buf[:app.filter_len])
+	filter_x := pad + text_width("filter: ")
 	draw_text(pad, baseline + lineh, "filter: ", &app.dim)
-	draw_text(pad + text_width("filter: "), baseline + lineh, filter, &app.fg)
+	draw_text(filter_x, baseline + lineh, filter, &app.fg)
+	if app.status != "" {
+		status_x := filter_x + text_width(filter) + 2 * pad
+		draw_text(status_x, baseline + lineh, app.status, &app.dim)
+	}
 
 	rows := visible_rows()
 	marker_w := text_width(">> ")
@@ -834,12 +885,10 @@ draw :: proc() {
 		}
 	}
 
-	status := app.status
-	if status == "" {
-		status = "up/down move  type filter  Tab select  > action  Ctrl+O hidden  Enter choose  Esc quit"
-	}
-	status_y := app.win_h - lineh + int(app.font.ascent) - 2
-	draw_text(pad, status_y, status, &app.dim)
+	footer1_y := app.win_h - 2 * lineh + int(app.font.ascent) - 2
+	footer2_y := app.win_h - lineh + int(app.font.ascent) - 2
+	draw_text(pad, footer1_y, "Type filter   Up/Down move   PgUp/PgDn screen   Tab mark   Enter choose", &app.dim)
+	draw_text(pad, footer2_y, "Backspace edit/up   Home/End jump   > action   Ctrl+O hidden   Esc/Ctrl+Q quit", &app.dim)
 	xlib.Flush(app.dpy)
 }
 

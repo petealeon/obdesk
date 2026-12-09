@@ -347,6 +347,9 @@ chosen paths are appended.
 
 ### Controls
 
+The two footer lines stay visible while the picker is open and list the main
+keys; this section is the full reference.
+
 - Up/Down move; PageUp/PageDown move a screenful; Home/End jump to the ends.
 - Type to filter the current directory. Matching is a case-insensitive
   substring of the file name.
@@ -363,10 +366,35 @@ chosen paths are appended.
 Marks are per directory: changing directory clears them, because the output is
 always relative to the directory on screen.
 
+### cwm window behavior
+
+`fpicker` creates a normal managed window: `WM_CLASS` is `fpicker`/`fpicker`,
+it advertises `WM_DELETE_WINDOW`, and it does not set override-redirect. cwm
+therefore treats it like any other application window.
+
+The default cwm bindings apply:
+
+- `Ctrl+Alt+x` (`CM-x`) closes the picker.
+- `Alt+Left-drag` (`M-M1`) moves it.
+- `Alt+Middle-drag` (`M-M2`) resizes it.
+- `Ctrl+Alt+g` (`CM-g`) toggles its group membership.
+- `Ctrl+Alt+1` (`CM-1`) hides or shows group 1.
+- `Alt+Tab` (`M-Tab`) cycles through windows, including the picker.
+- `Alt+grave` (`M-grave`) cycles through windows of the same class.
+
+To place the picker in a group automatically, add its class to `~/.cwmrc`:
+
+```
+autogroup 1 fpicker
+```
+
+The picker accepts focus from cwm and never calls `XSetInputFocus` itself, so
+cwm's current-window tracking stays consistent.
+
 ### Toggle from cwm
 
-The window is override-redirect, so it needs no cwm rules. `fpicker toggle` is
-a one-line client that hides or shows the running instance:
+`fpicker toggle` is a one-line client that asks cwm to hide or show the running
+instance:
 
 ```
 ./fpicker toggle
@@ -382,6 +410,11 @@ cwm grabs `Ctrl+/` globally, so the picker never receives that key; the
 binding runs the toggle client instead. The picker must already be running.
 If the client cannot find the socket it prints `is fpicker running?`.
 
+The client sends `TOGGLE` over the Unix socket. The picker hides itself with
+`WM_CHANGE_STATE`/`IconicState`, which cwm handles as a real hide, and shows
+itself with `_NET_ACTIVE_WINDOW`, which cwm handles by mapping and focusing the
+window. It does not unmap itself behind cwm's back.
+
 To start the picker with an action from cwm, use the wrapper. cwm splits a
 `bind-key` command on whitespace and does not process quotes, so `--exec '...'`
 cannot be written directly in `~/.cwmrc`:
@@ -392,6 +425,23 @@ bind-key 4-p "/home/you/dev/obdesk/tools/fpicker-exec.sh mpv"
 
 `tools/fpicker-exec.sh` runs the picker with `--exec` and appends the chosen
 paths to the command.
+
+### Test checklist
+
+After building with `make fpicker`:
+
+1. Launch `./fpicker`. The file list and both footer help lines must appear
+   immediately, before any key press.
+2. `xprop -name fpicker WM_CLASS WM_PROTOCOLS WM_NORMAL_HINTS WM_HINTS` should
+   show class `fpicker`/`fpicker`, `WM_DELETE_WINDOW`, and normal size hints.
+3. Move with `Alt+Left-drag`; resize with `Alt+Middle-drag`. Rows and the
+   footer must reflow.
+4. Close with `Ctrl+Alt+x`. The process must exit without printing a path.
+5. Group with `Ctrl+Alt+g`, then hide/show group 1 with `Ctrl+Alt+1`.
+6. Bind `Ctrl+/` as shown above, reload cwm, launch the picker, and press
+   `Ctrl+/` twice. The first press hides it; the second shows and focuses it.
+7. Check that Tab marks a row, Backspace edits the filter and then goes to the
+   parent directory, and Enter prints the selected path.
 
 ### Confinement
 

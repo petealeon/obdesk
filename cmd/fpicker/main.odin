@@ -617,7 +617,7 @@ handle_key :: proc(ev: ^xlib.XEvent) {
 	case .XK_greater:
 		app.mode = .command
 		app.cmd_len = 0
-		app.status = "action: %f one, %F all, %d directory"
+		app.status = "%f one   %F all   %d directory"
 	case:
 		added := false
 		for k in 0..<n {
@@ -843,11 +843,17 @@ draw :: proc() {
 
 	draw_text(pad, baseline, app.cwd, &app.accent)
 	filter := string(app.filter_buf[:app.filter_len])
-	filter_x := pad + text_width("filter: ")
-	draw_text(pad, baseline + lineh, "filter: ", &app.dim)
-	draw_text(filter_x, baseline + lineh, filter, &app.fg)
+	prompt := "filter: "
+	entry_text := filter
+	if app.mode == .command {
+		prompt = "action: "
+		entry_text = string(app.cmd_buf[:app.cmd_len])
+	}
+	prompt_x := pad + text_width(prompt)
+	draw_text(pad, baseline + lineh, prompt, &app.dim)
+	draw_text(prompt_x, baseline + lineh, entry_text, &app.fg)
 	if app.status != "" {
-		status_x := filter_x + text_width(filter) + 2 * pad
+		status_x := prompt_x + text_width(entry_text) + 2 * pad
 		draw_text(status_x, baseline + lineh, app.status, &app.dim)
 	}
 

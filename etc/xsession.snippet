@@ -1,9 +1,10 @@
-# obdesk daemon autostart. Merge into ~/.xsession before `exec cwm`.
-# Set OBDESK_DIR to the checkout containing obdeskd, obhud, obhold, and
-# obwaitwin, or run `make install` and start ~/.local/bin/obdeskd instead.
-# ~/.Xresources is the single theme source for cwm menus, xmenu, and obhud.
+# obdesk daemon autostart. Run `sh tools/install-snippets.sh` (or `make bind`)
+# to insert this into ~/.xsession before `exec cwm`, with the placeholder
+# replaced by the absolute checkout path. To merge by hand, replace the
+# placeholder yourself.
+# ~/.Xresources is the single theme source for cwm menus, the overlay, and obhud.
 [ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
-OBDESK_DIR="$HOME/obdesk"
+OBDESK_DIR="@OBDESK@"
 mkdir -p "$HOME/.obdesk"
 "$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
 

@@ -1,26 +1,29 @@
-# obdesk bindings. Merge into ~/.cwmrc by hand.
-# cwm does not expand $HOME or run a shell. Replace the path below with the
-# absolute path to tools/obdesk-key.sh in your checkout.
+# obdesk bindings for ~/.cwmrc.
+# Run `sh tools/install-snippets.sh` (or `make bind`) to write this into
+# ~/.cwmrc with the placeholder replaced by the absolute checkout path and
+# wrapped in a managed block. To merge by hand, replace the placeholder
+# yourself (it is filled in by the script).
+# cwm does not expand $HOME or run a shell.
 # The wrapper logs stdout/stderr to ~/.obdesk/key.log.
 # In cwm, 4 is Mod4/Super; M is Meta/Alt. A binding like 4-1 means hold Super
 # while pressing 1; it is not typed in sequence. Reload cwm after merging.
-# These global keys work outside the overlay. While xmenu is open, use the
-# arrow keys or Tab to highlight a row and Enter to apply it. In xmenu 4.6.1,
-# digits 1-9 only highlight the nth row and still need Enter.
-bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
-bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
+# These global keys work outside the overlay. While the overlay is open, use
+# the arrow keys or Tab to highlight a row and Enter to apply it; digits 1-9
+# select the corresponding numbered output device immediately.
+bind-key 4-a   "@OBDESK@/tools/obdesk-key.sh audio"
+bind-key 4S-a  "@OBDESK@/tools/obdesk-key.sh hud"
 
 # Display layout. 4-x is Super+X. XF86Display is usually what Fn+F7 emits on
 # the T480s; verify with `xev -event keyboard` if the key does nothing.
-bind-key 4-x          "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
-bind-key XF86Display  "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
+bind-key 4-x          "@OBDESK@/tools/obdesk-key.sh display"
+bind-key XF86Display  "@OBDESK@/tools/obdesk-key.sh display"
 # Blind recovery: turn the laptop panel back on if a TV-only layout goes dark.
-bind-key 4S-x         "/absolute/path/to/obdesk/tools/obdesk-key.sh display-restore"
+bind-key 4S-x         "@OBDESK@/tools/obdesk-key.sh display-restore"
 
 # Wallpaper chooser. 4-w is Super+W. The existing cycle-wallpaper bindings
 # (Ctrl+Super+. and Ctrl+Super+,) can stay in ~/.cwmrc; both update the same
 # remembered wallpaper state.
-bind-key 4-w   "/absolute/path/to/obdesk/obwall"
+bind-key 4-w   "@OBDESK@/obwall"
 
 # File picker. Build it with `make fpicker`. It is a normal cwm-managed window:
 # close it with CM-x (Ctrl+Alt+x), move with M-M1 (Alt+Left-drag), resize with
@@ -31,39 +34,39 @@ bind-key 4-w   "/absolute/path/to/obdesk/obwall"
 # cwm grabs Ctrl+/ globally, so the binding runs the toggle client; the running
 # picker never sees the key. `fpicker toggle` only has an effect while the
 # picker is already open, so this is a hide/show key, not a launcher.
-bind-key C-slash "/absolute/path/to/obdesk/fpicker toggle"
+bind-key C-slash "@OBDESK@/fpicker toggle"
 
 # Launch the picker and hand the chosen files to a command. The wrapper exists
 # because cwm splits bind-key commands on whitespace and does not process
 # quotes, so --exec '...' cannot be written here directly. 4-p is Super+P.
-bind-key 4-p "/absolute/path/to/obdesk/tools/fpicker-exec.sh mpv"
+bind-key 4-p "@OBDESK@/tools/fpicker-exec.sh mpv"
 
 # One-key physical device switching. Digits switch directly; d cycles.
 # The number is sndiod's device index, not the row number in the menu.
-bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
-bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
-bind-key 4-0   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
-bind-key 4-1   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 1"
-bind-key 4-2   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
-bind-key 4-3   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
+bind-key 4-d   "@OBDESK@/tools/obdesk-key.sh devnext"
+bind-key 4S-d  "@OBDESK@/tools/obdesk-key.sh devprev"
+bind-key 4-0   "@OBDESK@/tools/obdesk-key.sh device 0"
+bind-key 4-1   "@OBDESK@/tools/obdesk-key.sh device 1"
+bind-key 4-2   "@OBDESK@/tools/obdesk-key.sh device 2"
+bind-key 4-3   "@OBDESK@/tools/obdesk-key.sh device 3"
 
 # Volume keys follow the target marked in the audio overlay.
 # Remove or replace any old ~/bin/volume bindings; that script can pin volume
 # to snd/0 regardless of the selected output, or run a second handler that
 # makes every key press change the level twice.
-bind-key XF86AudioRaiseVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh volup"
-bind-key XF86AudioLowerVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh voldown"
-bind-key XF86AudioMute        "/absolute/path/to/obdesk/tools/obdesk-key.sh mute"
+bind-key XF86AudioRaiseVolume "@OBDESK@/tools/obdesk-key.sh volup"
+bind-key XF86AudioLowerVolume "@OBDESK@/tools/obdesk-key.sh voldown"
+bind-key XF86AudioMute        "@OBDESK@/tools/obdesk-key.sh mute"
 
 # Optional application-menu entries:
-command ob-audio "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
-command ob-display "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
-command ob-display-restore "/absolute/path/to/obdesk/tools/obdesk-key.sh display-restore"
-command ob-hud   "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
-command ob-dev   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
-command ob-wallpaper "/absolute/path/to/obdesk/obwall"
-command ob-pick-files "/absolute/path/to/obdesk/tools/fpicker-exec.sh mpv"
+command ob-audio "@OBDESK@/tools/obdesk-key.sh audio"
+command ob-display "@OBDESK@/tools/obdesk-key.sh display"
+command ob-display-restore "@OBDESK@/tools/obdesk-key.sh display-restore"
+command ob-hud   "@OBDESK@/tools/obdesk-key.sh hud"
+command ob-dev   "@OBDESK@/tools/obdesk-key.sh devnext"
+command ob-wallpaper "@OBDESK@/obwall"
+command ob-pick-files "@OBDESK@/tools/fpicker-exec.sh mpv"
 
 # Theme: keep one xmenu.* block in ~/.Xresources and load it in ~/.xsession.
-# xmenu and the obdesk HUD both read those resources; there is no obdesk-only
+# obmenu and the obdesk HUD read those resource names; there is no obdesk-only
 # theme file. cwm menus read ~/.cwmrc, so keep matching hex values there.

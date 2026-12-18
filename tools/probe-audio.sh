@@ -9,13 +9,16 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 	uname -a
 	echo
 	echo "== packages =="
-	pkg_info 2>/dev/null | grep -E '^(go|xmenu|imlib2)-' || echo "pkg_info unavailable"
+	pkg_info 2>/dev/null | grep -E '^(go|imlib2)-' || echo "pkg_info unavailable"
 	echo
-	echo "== xmenu =="
-	if command -v xmenu >/dev/null 2>&1; then
-		echo "xmenu: $(command -v xmenu)"
+	echo "== overlay menu =="
+	if [ -x "$repo/obmenu" ]; then
+		echo "obmenu: $repo/obmenu"
 	else
-		echo "xmenu not installed"
+		echo "obmenu not built at $repo/obmenu (run make)"
+	fi
+	if command -v xmenu >/dev/null 2>&1; then
+		echo "xmenu fallback: $(command -v xmenu)"
 	fi
 	echo "DISPLAY=$DISPLAY"
 	echo
@@ -37,7 +40,7 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 	ps -axo pid=,ppid=,comm= | grep -E '(obdeskd|obhud|obhold|obwaitwin)$' ||
 		echo "no obdesk processes"
 	echo "-- helpers"
-	ls -l "$repo/obhud" "$repo/obhold" "$repo/obwaitwin" 2>&1 || true
+	ls -l "$repo/obhud" "$repo/obhold" "$repo/obwaitwin" "$repo/obmenu" 2>&1 || true
 	echo
 	echo "== launch watch list =="
 	if [ -r "$HOME/.obdesk/apps" ]; then

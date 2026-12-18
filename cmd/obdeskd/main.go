@@ -399,10 +399,26 @@ func menuArgs(pos string) []string {
 	return args
 }
 
+func menuBinary() (string, error) {
+	if path, err := findHelper("obmenu", "OBDESK_MENU"); err == nil {
+		return path, nil
+	}
+	// Keep the old xmenu fallback for checkouts that have not rebuilt the
+	// helper yet. Digit keys only select immediately in obmenu.
+	if path, err := exec.LookPath("xmenu"); err == nil {
+		return path, nil
+	}
+	return "", fmt.Errorf("obmenu not found (run make; set OBDESK_MENU to override)")
+}
+
 func runMenu(title, spec string) (string, error) {
-	cmd := exec.Command("xmenu", menuArgs(os.Getenv("OBDESK_MENU_POS"))...)
-	// xmenu 4.6.1 uses argv[0] for the window title and rejects a positional
-	// title even though its usage line advertises one.
+	path, err := menuBinary()
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command(path, menuArgs(os.Getenv("OBDESK_MENU_POS"))...)
+	// Both obmenu and xmenu use argv[0] for the window title; xmenu 4.6.1
+	// rejects a positional title even though its usage line advertises one.
 	cmd.Args[0] = title
 	cmd.Stdin = strings.NewReader(spec)
 	var stderr bytes.Buffer
@@ -410,16 +426,17 @@ func runMenu(title, spec string) (string, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
-		// xmenu exits 1 when Escape closes it and prints nothing. Treat
-		// that as a normal cancellation instead of logging an error for
-		// every dismissed menu.
+		// A menu closes with exit 1 and no output when Escape is pressed.
+		// Treat that as a normal cancellation instead of logging an error
+		// for every dismissed menu.
 		if len(bytes.TrimSpace(out)) == 0 && msg == "" {
 			return "", nil
 		}
+		name := filepath.Base(path)
 		if msg != "" {
-			return "", fmt.Errorf("xmenu: %w: %s", err, msg)
+			return "", fmt.Errorf("%s: %w: %s", name, err, msg)
 		}
-		return "", fmt.Errorf("xmenu: %w", err)
+		return "", fmt.Errorf("%s: %w", name, err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }

@@ -14,9 +14,9 @@ LDLIBS += -lX11 -lXft -lXrender -lfontconfig
 IMLIB_CFLAGS ?= -I/usr/local/include
 IMLIB_LIBS ?= -L/usr/local/lib -lImlib2
 
-.PHONY: all install clean test fpicker install-fpicker
+.PHONY: all install bind clean test fpicker install-fpicker
 
-all: obdeskd obctl obhud obhold obwaitwin obwall
+all: obdeskd obctl obhud obhold obwaitwin obmenu obwall
 
 # Plain globs work in both GNU make and OpenBSD bmake. Avoid $(wildcard):
 # bmake has no such function, which would silently drop the Go prerequisites
@@ -38,6 +38,9 @@ obhold: hud/obhold.c
 obwaitwin: hud/obwaitwin.c
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS)
 
+obmenu: hud/obmenu.c
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LDLIBS) -lXrandr
+
 obwall: wall/obwall.c
 	$(CC) $(CFLAGS) $(IMLIB_CFLAGS) -o $@ $< $(LDFLAGS) $(IMLIB_LIBS) -lXrandr $(LDLIBS)
 
@@ -54,10 +57,13 @@ install: all
 	mkdir -p $(BINDIR) $(LIBDIR)
 	cp obdeskd obctl obwall $(BINDIR)/
 	cp tools/cycle-wallpaper $(BINDIR)/
-	cp obhud obhold obwaitwin $(LIBDIR)/
+	cp obhud obhold obwaitwin obmenu $(LIBDIR)/
+
+bind:
+	sh tools/install-snippets.sh
 
 test:
 	$(GO) test ./...
 
 clean:
-	rm -f obdeskd obctl obhud obhold obwaitwin obwall fpicker
+	rm -f obdeskd obctl obhud obhold obwaitwin obmenu obwall fpicker

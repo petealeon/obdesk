@@ -48,14 +48,9 @@ volume keys follow that application.
 
 ## Requirements
 
-OpenBSD 8.0 with sndio, a C compiler, Go, X11/Xft (including `xrandr`), and
-`xmenu`:
-
-```
-doas pkg_add xmenu
-```
-
-The wallpaper chooser also needs Imlib2 and `feh`:
+OpenBSD 8.0 with sndio, a C compiler, Go, and X11/Xft (including `xrandr`).
+The overlay menu (`obmenu`) and HUD are built from the checkout, so `xmenu` is
+no longer required. The wallpaper chooser also needs Imlib2 and `feh`:
 
 ```
 doas pkg_add imlib2 feh
@@ -79,15 +74,16 @@ This builds:
 - `obhud` - the tiny Xft HUD
 - `obhold` - keeps sndiod's controls available when nothing is playing
 - `obwaitwin` - waits for a launched application's first window
+- `obmenu` - the audio and display overlay menu
 - `obwall` - the full-screen wallpaper chooser
 
 `fpicker`, the file picker, is Odin-only and is not part of `make`. Build it
 separately with `make fpicker`; see [File picker](#file-picker).
 
 `make install` is optional. It puts `obdeskd`, `obctl`, `obwall`, and
-`tools/cycle-wallpaper` in `~/.local/bin`, and the three helpers in
-`~/.local/libexec/obdesk`. Without installing, run everything from the checkout;
-the daemon looks next to its own binary first.
+`tools/cycle-wallpaper` in `~/.local/bin`, and the helpers (`obhud`, `obhold`,
+`obwaitwin`, `obmenu`) in `~/.local/libexec/obdesk`. Without installing, run
+everything from the checkout; the daemon looks next to its own binary first.
 
 ## One-time sndiod setup
 
@@ -105,30 +101,48 @@ is wrong. Do not run it on every pull.
 
 ## Start in the X session
 
-Start `obdeskd` once per X session, before `exec cwm`. See
-`etc/xsession.snippet`:
+Start `obdeskd` once per X session, before `exec cwm`. The installer writes a
+managed block into `~/.cwmrc` and `~/.xsession` with your checkout path filled
+in:
+
+```
+make bind
+```
+
+`make bind` runs `sh tools/install-snippets.sh`. It backs up both files under
+`~/.obdesk/backups`, replaces only the block between the `>>> obdesk` and
+`<<< obdesk` markers, and inserts the session block immediately before
+`exec cwm`. Re-run it after moving the checkout so the paths follow. Use
+`--dry-run` to see the diff, `--replace` to comment out conflicting bindings in
+`~/.cwmrc` (prefix `# obdesk-replaced:`, restored by `--uninstall`), `--check`
+to verify the installed blocks, and `--uninstall` to remove them.
+
+The session snippet is `etc/xsession.snippet`; after installation it looks like
+this:
 
 ```
 [ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
 mkdir -p "$HOME/.obdesk"
-OBDESK_DIR="$HOME/dev/obdesk"
+OBDESK_DIR="/home/you/dev/obdesk"
 "$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
 "$OBDESK_DIR/tools/cycle-wallpaper" restore
 ```
 
-Replace the path with your checkout. The daemon starts `obhold` and uses
-`obwaitwin` automatically. `OBDESK_HUD`, `OBDESK_HOLD`, and `OBDESK_WAITWIN`
-override the helper paths if needed.
+To merge by hand instead, replace the `@OBDESK@` placeholder with the absolute
+checkout path. The daemon starts `obhold` and uses `obwaitwin` automatically.
+`OBDESK_HUD`, `OBDESK_HOLD`, `OBDESK_WAITWIN`, and `OBDESK_MENU` override the
+helper paths if needed.
 
 If you already call `cycle-wallpaper` from `~/.xsession`, change that line to
 `cycle-wallpaper restore` so login reapplies the image picked in `obwall`
 instead of advancing to the next one. `etc/xsession.snippet` also shows an
 optional `obwall --cache` warm-up.
 
-There is one theme source: `~/.Xresources`. `obhud` and `xmenu` both read
-`xmenu.font`, `xmenu.foreground`, and `xmenu.background`; `xmenu` also reads
-`xmenu.height`, `xmenu.borderWidth`, and the selection colors. Keep the matching
-hex values in `~/.cwmrc` for cwm's own menus.
+There is one theme source: `~/.Xresources`. `obhud` and `obmenu` both read
+`xmenu.font`, `xmenu.foreground`, and `xmenu.background`; `obmenu` also reads
+`xmenu.height`, `xmenu.borderWidth`, `xmenu.selbackground`, and
+`xmenu.selforeground`. Keep the matching hex values in `~/.cwmrc` for cwm's own
+menus.
 
 ## After pulling on OpenBSD
 
@@ -146,6 +160,8 @@ sh tools/restart-daemon.sh
 `restart-daemon.sh` rebuilds, merges `~/.Xresources` into the live session,
 stops the old daemon and helpers, starts the new daemon, and checks IPC. Because
 it runs `make`, install `imlib2` before using it or the build stops there.
+`make bind` is a one-time step (or after moving the checkout);
+`sh tools/install-snippets.sh --check` verifies the installed blocks.
 
 Quick checks:
 
@@ -163,26 +179,33 @@ Quick checks:
 ## cwm bindings
 
 cwm does not expand `$HOME` or run a shell, so bind the wrapper by absolute path.
-The canonical list is in `etc/cwmrc.snippet`. Merge it into `~/.cwmrc` by hand:
+The canonical list is in `etc/cwmrc.snippet`, with `@OBDESK@` standing for the
+checkout path. `make bind` (or `sh tools/install-snippets.sh`) fills that in
+and writes the managed block into `~/.cwmrc`. To merge by hand, replace
+`@OBDESK@` with your absolute path:
 
 ```
-bind-key 4-a   "/absolute/path/to/obdesk/tools/obdesk-key.sh audio"
-bind-key 4-x   "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
-bind-key 4S-x  "/absolute/path/to/obdesk/tools/obdesk-key.sh display-restore"
-bind-key 4S-a  "/absolute/path/to/obdesk/tools/obdesk-key.sh hud"
-bind-key XF86Display "/absolute/path/to/obdesk/tools/obdesk-key.sh display"
-bind-key 4-d   "/absolute/path/to/obdesk/tools/obdesk-key.sh devnext"
-bind-key 4S-d  "/absolute/path/to/obdesk/tools/obdesk-key.sh devprev"
-bind-key 4-0   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 0"
-bind-key 4-1   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 1"
-bind-key 4-2   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 2"
-bind-key 4-3   "/absolute/path/to/obdesk/tools/obdesk-key.sh device 3"
-bind-key 4-w   "/absolute/path/to/obdesk/obwall"
+bind-key 4-a   "@OBDESK@/tools/obdesk-key.sh audio"
+bind-key 4-x   "@OBDESK@/tools/obdesk-key.sh display"
+bind-key 4S-x  "@OBDESK@/tools/obdesk-key.sh display-restore"
+bind-key 4S-a  "@OBDESK@/tools/obdesk-key.sh hud"
+bind-key XF86Display "@OBDESK@/tools/obdesk-key.sh display"
+bind-key 4-d   "@OBDESK@/tools/obdesk-key.sh devnext"
+bind-key 4S-d  "@OBDESK@/tools/obdesk-key.sh devprev"
+bind-key 4-0   "@OBDESK@/tools/obdesk-key.sh device 0"
+bind-key 4-1   "@OBDESK@/tools/obdesk-key.sh device 1"
+bind-key 4-2   "@OBDESK@/tools/obdesk-key.sh device 2"
+bind-key 4-3   "@OBDESK@/tools/obdesk-key.sh device 3"
+bind-key 4-w   "@OBDESK@/obwall"
 
-bind-key XF86AudioRaiseVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh volup"
-bind-key XF86AudioLowerVolume "/absolute/path/to/obdesk/tools/obdesk-key.sh voldown"
-bind-key XF86AudioMute        "/absolute/path/to/obdesk/tools/obdesk-key.sh mute"
+bind-key XF86AudioRaiseVolume "@OBDESK@/tools/obdesk-key.sh volup"
+bind-key XF86AudioLowerVolume "@OBDESK@/tools/obdesk-key.sh voldown"
+bind-key XF86AudioMute        "@OBDESK@/tools/obdesk-key.sh mute"
 ```
+
+The installer warns about existing `bind-key` lines outside the managed block
+that use the same keys (for example old `~/bin/volume` or `audio-select`
+bindings). `--replace` comments them out; `--uninstall` restores them.
 
 In cwm, `4-1` means hold Super while pressing `1`; it is not a sequence. The
 `device N` bindings use sndiod's device index, not the position in the menu.
@@ -476,20 +499,22 @@ user files for writing. `execve` drops unveils, so a command started by
 
 ## Keyboard use in the overlay
 
-`xmenu` is fully keyboard driven:
+The overlay menu (`obmenu`) is fully keyboard driven:
 
 - Up/Down or Tab/Shift-Tab move through rows.
 - Home/End jump to the first/last row.
+- PageUp/PageDown move a screenful.
 - Enter or Right applies the highlighted row.
 - Escape closes the menu.
 - Typing letters selects the first matching label.
-- 1-9 highlight the nth row.
+- 1-9 select the corresponding numbered output device immediately, applying it
+  and closing the menu. The device rows are the only selectable rows that start
+  with a number.
 
-In `xmenu` 4.6.1 the digit keys only highlight the row; press Enter to apply.
-That is an `xmenu` limitation, not an obdesk choice. If you want a device switch
-without opening the menu, use the `Super+0` through `Super+3` bindings above.
-`xmenu` grabs the keyboard while it is open, so cwm's global digit bindings do
-not fire inside the overlay.
+Digit selection works from inside the overlay as well as from the `Super+0`
+through `Super+3` bindings. The overlay grabs the keyboard and pointer while it
+is open, so cwm's global bindings do not fire inside it. Clicking a row selects
+it, clicking outside closes the menu, and the wheel moves the selection.
 
 ## Volume behavior
 
@@ -746,7 +771,6 @@ The probe file is outside the repository and must not be committed.
 ## Known limitations
 
 - Experimental; validate it on your own machine before relying on it.
-- `xmenu` digits highlight rather than select; press Enter.
 - `sndiod` can keep an application's control after the application stops
   producing audio. obdesk hides the control when the process is gone, but a
   running and paused application can still appear.

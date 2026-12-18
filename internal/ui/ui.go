@@ -1,4 +1,4 @@
-// Package ui renders audio and display state into xmenu input and HUD text.
+// Package ui renders audio and display state into menu input and HUD text.
 package ui
 
 import (
@@ -13,7 +13,7 @@ import (
 func clean(s string) string {
 	s = strings.ReplaceAll(s, "\t", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	// Keep leading spaces: they are the visual markers in xmenu labels.
+	// Keep leading spaces: they are the visual markers in menu labels.
 	return strings.TrimRight(s, " \r\n")
 }
 
@@ -35,8 +35,8 @@ func line(label, action string) string {
 	return clean(label) + "\t" + action
 }
 
-// info is a visible but non-selectable row. xmenu treats an output of ":" as
-// no output, so arrow keys and mouse clicks skip it.
+// info is a visible but non-selectable row. A menu action of ":" means no
+// action, so arrow keys and mouse clicks skip the row.
 func info(label string) string {
 	return line(label, ":")
 }
@@ -70,7 +70,7 @@ func appLabel(name string) string {
 	return launch.Label(name)
 }
 
-// Menu returns an xmenu specification for the current audio state.
+// Menu returns a menu specification for the current audio state.
 //
 // The order is fixed: output devices first (numbered from 1), then Master,
 // then applications that are currently live. The selected output uses
@@ -189,7 +189,7 @@ func HUD(s audio.State, extra string) string {
 	return out + "\n"
 }
 
-// DisplayMenu returns an xmenu specification for the current display state.
+// DisplayMenu returns a menu specification for the current display state.
 //
 // The header lists connected outputs, marking the base (primary) output. Each
 // output then gets its placement rows and the resolution rows that make sense

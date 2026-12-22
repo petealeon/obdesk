@@ -27,7 +27,7 @@ The overlay order is fixed:
 ```
 Output Device
 1.    Internal Audio
-2. >> ThinkPad Dock U <<
+2. >> USB Audio <<
 3.    USB DAC
 
 Master
@@ -631,7 +631,7 @@ Each output gets resolution rows generated from its advertised modes:
 native/preferred, 4K (4096x2160 or 3840x2160), 1440p, 1080p, and 720p. There is
 one row per resolution, preferring 60 Hz and otherwise the highest advertised
 rate. Interlaced modes are ignored. The current mode is added if no bucket covers
-it. On the Philips TV this gives 1920x1080 60Hz (native, 1080p), 3840x2160 30Hz
+it. On a typical 4K television this gives 1920x1080 60Hz (native, 1080p), 3840x2160 30Hz
 (4K), and 1280x720 60Hz (720p).
 
 Each external output's position and resolution are remembered in
@@ -670,7 +670,7 @@ started do not trigger a notice. When a watched process appears, the HUD shows a
 second line:
 
 ```
-Audio ThinkPad Dock U 100% < Firefox 60%
+Audio USB Audio 100% < Firefox 60%
 Opening Firefox
 ```
 
@@ -728,7 +728,7 @@ The HUD sits in the top-right corner unless `OBDESK_HUD_POS=top-left` is set.
 It has one audio line:
 
 ```
-Audio ThinkPad Dock U 100% < Firefox 60%
+Audio USB Audio 100% < Firefox 60%
 ```
 
 The `< App N%` suffix appears when an application is the volume target. When

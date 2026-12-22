@@ -1,0 +1,24 @@
+! obdesk xmenu/HUD theme resources.
+! Managed by tools/install-snippets.sh (the block markers). Keep this as the
+! single source for obmenu, obhud, and fpicker colors/font. cwm's own menu
+! colors are set in ~/.cwmrc (see etc/cwmrc.snippet) and should match.
+
+! Font: BlexMono matches the cwm font; pixel size keeps the overlay readable on
+! HiDPI panels. Adjust to taste.
+xmenu.font: BlexMono Nerd Font:size=12:antialias=true
+xmenu.height: 28
+xmenu.borderWidth: 1
+
+! Amber-on-dark palette (matches the cwm snippet).
+xmenu.background: #17140f
+xmenu.foreground: #e6ded0
+xmenu.border: #2a241b
+xmenu.selforeground: #0f0e0c
+xmenu.selbackground: #ffb000
+xmenu.separator: #2a241b
+
+! fpicker also reads these (it falls back to its own defaults if absent).
+xmenu.dim: #8a8175
+xmenu.selection: #2a241b
+xmenu.selectionForeground: #e6ded0
+xmenu.accent: #ffb000

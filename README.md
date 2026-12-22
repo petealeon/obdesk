@@ -144,27 +144,87 @@ There is one theme source: `~/.Xresources`. `obhud` and `obmenu` both read
 `xmenu.selforeground`. Keep the matching hex values in `~/.cwmrc` for cwm's own
 menus.
 
+## Canonical setup / recovering a regressed machine
+
+obdesk owns its own binaries/helpers and the managed `obdesk` blocks in
+`~/.cwmrc`, `~/.xsession`, and `~/.Xresources`. It does **not** own the rest of
+your cwm/X setup (other key bindings, packages, system config, unrelated
+dotfiles). If you use another OpenBSD bootstrap project, treat that as the base
+system/desktop bootstrap and let obdesk be the canonical source only for the
+obdesk audio/display/wallpaper/fpicker integration.
+
+Before changing a live machine, capture state so you can diff/revert:
+
+```sh
+mkdir -p ~/obdesk-capture && cd ~/obdesk-capture
+date > capture.txt
+uname -a >> capture.txt
+for f in ~/.cwmrc ~/.xsession ~/.Xresources ~/.profile ~/.xinitrc; do
+  echo "== $f ==" >> capture.txt
+  sed -n '1,260p' "$f" >> capture.txt 2>&1
+done
+ls -la ~/.obdesk >> capture.txt 2>&1
+ps -axo pid,ppid,comm,args | egrep 'obdeskd|obhud|obhold|obwaitwin|fpicker|sndiod' >> capture.txt 2>&1 || true
+command -v xrdb >/dev/null && xrdb -query | grep '^xmenu\.' >> capture.txt 2>&1 || true
+command -v xrandr >/dev/null && xrandr --query >> capture.txt 2>&1 || true
+command -v sndioctl >/dev/null && sndioctl -v >> capture.txt 2>&1 || true
+```
+
+Then, from the obdesk checkout on the OpenBSD machine:
+
+```sh
+git pull
+doas pkg_add go imlib2 feh    # as needed; Odin only for fpicker
+make clean && make
+sh tools/install-snippets.sh --dry-run
+sh tools/install-snippets.sh --replace   # or omit --replace to only warn
+sh tools/doctor.sh
+```
+
+`install-snippets.sh` manages only the marked obdesk blocks and backs up edited
+files under `~/.obdesk/backups`. `--replace` comments out conflicting `bind-key`
+lines in `~/.cwmrc` (it prefixes them with `# obdesk-replaced:`; `--uninstall`
+restores them). It does not remove unrelated non-obdesk setup.
+
+After install:
+
+1. Run `doas sh tools/setup-sndiod.sh` once if sndiod does not expose the
+   devices you need (it restarts sndiod).
+2. Merge/apply X resources in the live session if needed: `xrdb -merge ~/.Xresources`.
+3. Restart obdesk: `sh tools/restart-daemon.sh`.
+4. Reload cwm (`Ctrl+Alt+R` in the default cwm config) or log out/in so the new
+   `~/.cwmrc` and `~/.xsession` are active.
+5. If an old `~/bin/cycle-wallpaper` exists before this checkout on `PATH`,
+   replace it with `tools/cycle-wallpaper` (or remove it). The old copy can
+   drift from obwall state.
+6. If the display goes dark after a bad layout, press `Super+Shift+X` (blind
+   laptop-panel restore) or run `./obctl display-restore`.
+
+Machine-specific values stay local: checkout path is filled into the managed
+blocks by `install-snippets.sh`; wallpaper directory, sndiod device choices,
+`~/.obdesk/display.json`, and `~/.obdesk/apps` are local state.
+
 ## After pulling on OpenBSD
 
-On this machine the checkout is `~/dev/obdesk`:
+From your checkout:
 
-```
-cd ~/dev/obdesk
+```sh
+cd /path/to/obdesk
 git pull
-doas pkg_add imlib2 feh   # only needed the first time, for obwall
 make clean
 make
 sh tools/restart-daemon.sh
+sh tools/install-snippets.sh --check
 ```
 
 `restart-daemon.sh` rebuilds, merges `~/.Xresources` into the live session,
-stops the old daemon and helpers, starts the new daemon, and checks IPC. Because
-it runs `make`, install `imlib2` before using it or the build stops there.
-`make bind` is a one-time step (or after moving the checkout);
-`sh tools/install-snippets.sh --check` verifies the installed blocks.
+stops the old daemon and helpers, starts the new daemon, and checks IPC. If you
+use `obwall`, make sure `imlib2` is installed before building. Re-run
+`make bind`/`install-snippets.sh` after moving the checkout so paths follow.
 
 Quick checks:
 
+- `sh tools/doctor.sh` reports managed blocks/binaries/runtime.
 - `Super+A` opens the audio overlay; `Super+X` opens the display overlay.
 - `Super+W` opens the wallpaper chooser; Enter applies the selected image.
 - `./obctl state` shows `devices`, `apps`, `volume_target`, and
@@ -250,11 +310,12 @@ using, and applies the selected one when you press Enter.
    ./obwall /path/to/wallpapers
    ```
 
-4. Bind it in `~/.cwmrc` with an absolute path, then reload cwm:
+4. Bind it in `~/.cwmrc` with an absolute path (or use `make bind`, which
+   installs the managed block), then reload cwm:
 
    ```
-   bind-key 4-w "/home/peter/dev/obdesk/obwall"
-   command ob-wallpaper "/home/peter/dev/obdesk/obwall"
+   bind-key 4-w "/path/to/obdesk/obwall"
+   command ob-wallpaper "/path/to/obdesk/obwall"
    ```
 
    The `command` line is optional and adds it to the cwm application menu.
@@ -266,7 +327,7 @@ using, and applies the selected one when you press Enter.
    once you add AVIF, HEIC, or JXL files:
 
    ```
-   cp ~/dev/obdesk/tools/cycle-wallpaper ~/bin/cycle-wallpaper
+   cp /path/to/obdesk/tools/cycle-wallpaper ~/bin/cycle-wallpaper
    chmod +x ~/bin/cycle-wallpaper
    ```
 
@@ -346,22 +407,22 @@ OpenBSD automatically.
 
 ### Update on OpenBSD
 
-On this machine the checkout is `~/dev/obdesk`. After pulling the latest code:
+From your checkout:
 
 ```sh
-cd ~/dev/obdesk
+cd /path/to/obdesk
 git pull
 make fpicker
 ```
 
-Make sure `~/.cwmrc` contains the toggle binding, then reload cwm:
+Make sure `~/.cwmrc` contains the toggle binding (`make bind` installs it),
+then reload cwm:
 
 ```
-bind-key C-slash "/home/you/dev/obdesk/fpicker toggle"
+bind-key C-slash "/path/to/obdesk/fpicker toggle"
 ```
 
-Use the absolute path to the checkout; on this machine it is
-`/home/peter/dev/obdesk`. `Ctrl+/` hides the running picker; pressing it again
+Use the absolute path to your checkout. `Ctrl+/` hides the running picker; pressing it again
 shows and focuses it. The picker must already be running, so start it once
 from a terminal or the `Super+P` wrapper before using the toggle key. Use the
 test checklist below to verify close, move, resize, grouping, and the first
@@ -449,7 +510,7 @@ instance:
 Bind it with an absolute path, because cwm does not expand `$HOME`:
 
 ```
-bind-key C-slash "/home/you/dev/obdesk/fpicker toggle"
+bind-key C-slash "/path/to/obdesk/fpicker toggle"
 ```
 
 cwm grabs `Ctrl+/` globally, so the picker never receives that key; the
@@ -466,7 +527,7 @@ To start the picker with an action from cwm, use the wrapper. cwm splits a
 cannot be written directly in `~/.cwmrc`:
 
 ```
-bind-key 4-p "/home/you/dev/obdesk/tools/fpicker-exec.sh mpv"
+bind-key 4-p "/path/to/obdesk/tools/fpicker-exec.sh mpv"
 ```
 
 `tools/fpicker-exec.sh` runs the picker with `--exec` and appends the chosen

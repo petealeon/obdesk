@@ -1,28 +1,32 @@
 #!/bin/sh
-# Install or update the obdesk cwm and X session snippets in ~/.cwmrc and
-# ~/.xsession with the checkout path filled in.
+# Install or update the obdesk managed config blocks in ~/.cwmrc, ~/.xsession,
+# and ~/.Xresources with the checkout path filled in.
 #
 # Only the block between the ">>> obdesk" and "<<< obdesk" markers is managed.
 # Everything else in the files is left alone. Existing files are backed up
 # under ~/.obdesk/backups before they are changed.
 #
-#   sh tools/install-snippets.sh              install/update both blocks
+#   sh tools/install-snippets.sh              install/update managed blocks
 #   sh tools/install-snippets.sh --dry-run    show the diff without writing
 #   sh tools/install-snippets.sh --replace    comment out conflicting bindings
-#   sh tools/install-snippets.sh --uninstall  remove both blocks
-#   sh tools/install-snippets.sh --check      verify the blocks and conflicts
+#   sh tools/install-snippets.sh --uninstall  remove managed blocks
+#   sh tools/install-snippets.sh --check      verify blocks/conflicts
 set -eu
 
 repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cwmrc_template="$repo/etc/cwmrc.snippet"
 xsession_template="$repo/etc/xsession.snippet"
+xresources_template="$repo/etc/Xresources"
 
 CWMRC="${CWMRC:-$HOME/.cwmrc}"
 XSESSION="${XSESSION:-$HOME/.xsession}"
+XRESOURCES="${XRESOURCES:-$HOME/.Xresources}"
 BACKUP_DIR="${OBDESK_BACKUP_DIR:-$HOME/.obdesk/backups}"
 
 BEGIN_MARK='# >>> obdesk (managed by tools/install-snippets.sh) >>>'
 END_MARK='# <<< obdesk <<<'
+XR_BEGIN_MARK='! >>> obdesk (managed by tools/install-snippets.sh) >>>'
+XR_END_MARK='! <<< obdesk <<<'
 
 mode=install
 replace=0
@@ -32,12 +36,19 @@ usage() {
 	cat <<'EOF'
 usage: sh tools/install-snippets.sh [--dry-run] [--replace] [--uninstall] [--check]
 
-  (no options)  install or update the managed blocks in ~/.cwmrc and ~/.xsession
+  (no options)  install or update managed obdesk blocks in ~/.cwmrc, ~/.xsession,
+                and ~/.Xresources
   --dry-run     print what would change without writing
   --replace     comment out conflicting bind-key lines in ~/.cwmrc
                 (prefixed with "# obdesk-replaced:"; --uninstall restores them)
   --uninstall   remove the managed blocks and restore replaced bindings
   --check       verify the blocks match this checkout and report conflicts
+
+Environment:
+  CWMRC        target cwmrc (default: ~/.cwmrc)
+  XSESSION     target xsession (default: ~/.xsession)
+  XRESOURCES   target Xresources (default: ~/.Xresources)
+  OBDESK_BACKUP_DIR  backup directory (default: ~/.obdesk/backups)
 EOF
 }
 
@@ -57,7 +68,7 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
-for f in "$cwmrc_template" "$xsession_template"; do
+for f in "$cwmrc_template" "$xsession_template" "$xresources_template"; do
 	if [ ! -r "$f" ]; then
 		printf 'install-snippets: missing snippet: %s\n' "$f" >&2
 		exit 1
@@ -94,6 +105,7 @@ strip_block() {
 restore_replaced() {
 	awk '
 		/^# obdesk-replaced: / { sub(/^# obdesk-replaced: /, ""); print; next }
+		/^! obdesk-replaced: / { sub(/^! obdesk-replaced: /, ""); print; next }
 		{ print }
 	' "$1"
 }
@@ -163,11 +175,48 @@ find_xsession_warnings() { # stripped
 	' "$1"
 }
 
+strip_xresource_block() {
+	awk -v b="$XR_BEGIN_MARK" -v e="$XR_END_MARK" -v b2="$BEGIN_MARK" -v e2="$END_MARK" '
+		$0 == b || $0 == b2 { skip = 1; next }
+		($0 == e || $0 == e2) { skip = 0; skip_blank = 1; next }
+		skip { next }
+		{
+			if (skip_blank) { skip_blank = 0; if ($0 == "") next }
+			print
+		}
+	' "$1"
+}
+
+make_xresources_block() {
+	printf '%s\n' "$XR_BEGIN_MARK"
+	cat "$1"
+	printf '%s\n' "$XR_END_MARK"
+}
+
+find_xresources_warnings() { # stripped
+	awk '
+		/^[[:space:]]*!/ { next }
+		/^[[:space:]]*$/ { next }
+		/^[[:space:]]*xmenu\./ {
+			print "other xmenu resource: " $0
+			next
+		}
+	' "$1"
+}
+
 extract_block() {
 	awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
 		$0 == b { on = 1 }
 		on { print }
 		$0 == e && on { on = 0 }
+	' "$1"
+}
+
+extract_xresource_block() {
+	awk -v b="$XR_BEGIN_MARK" -v e="$XR_END_MARK" -v b2="$BEGIN_MARK" -v e2="$END_MARK" '
+		$0 == b || $0 == b2 { on = 1 }
+		on { print }
+		($0 == e || $0 == e2) && on { on = 0 }
 	' "$1"
 }
 
@@ -301,6 +350,49 @@ install_xsession() {
 	commit "$XSESSION" "$tmp/x.new"
 }
 
+install_xresources() {
+	if [ -f "$XRESOURCES" ]; then
+		restore_replaced "$XRESOURCES" >"$tmp/xr.base"
+	else
+		: >"$tmp/xr.base"
+	fi
+	strip_xresource_block "$tmp/xr.base" >"$tmp/xr.stripped"
+	make_xresources_block "$xresources_template" >"$tmp/xr.block"
+
+	warns=$(find_xresources_warnings "$tmp/xr.stripped")
+	if [ -n "$warns" ]; then
+		if [ "$replace" = 1 ]; then
+			printf '%s: commenting out conflicting xmenu resources (restored by --uninstall):\n' "$XRESOURCES" >&2
+			printf '%s\n' "$warns" | sed 's/^/  /' >&2
+			awk '
+				/^[[:space:]]*!/ { print; next }
+				/^[[:space:]]*xmenu\./ { print "! obdesk-replaced: " $0; next }
+				{ print }
+			' "$tmp/xr.stripped" >"$tmp/xr.newbase"
+		else
+			printf '%s: warning: other xmenu resources outside the managed block:\n' "$XRESOURCES" >&2
+			printf '%s\n' "$warns" | sed 's/^/  /' >&2
+			printf '  remove/comment them or re-run with --replace so the obdesk theme wins.\n' >&2
+			cp "$tmp/xr.stripped" "$tmp/xr.newbase"
+		fi
+	else
+		cp "$tmp/xr.stripped" "$tmp/xr.newbase"
+	fi
+
+	# Keep existing non-obdesk Xresources (DPI, cursor, etc.) and append the
+	# managed obdesk theme block at the end.
+	awk 'NF{seen=1} seen{print}' "$tmp/xr.newbase" >"$tmp/xr.stripped2"
+	if [ -s "$tmp/xr.stripped2" ]; then
+		cat "$tmp/xr.stripped2" >"$tmp/xr.new"
+		printf '\n' >>"$tmp/xr.new"
+		cat "$tmp/xr.block" >>"$tmp/xr.new"
+	else
+		cat "$tmp/xr.block" >"$tmp/xr.new"
+	fi
+	printf '\n' >>"$tmp/xr.new"
+	commit "$XRESOURCES" "$tmp/xr.new"
+}
+
 uninstall_one() {
 	if [ ! -f "$1" ]; then
 		printf '%s: not found\n' "$1"
@@ -369,6 +461,30 @@ check() {
 			printf '%s\n' "$warns" | sed 's/^/  /'
 		fi
 	fi
+
+	make_xresources_block "$xresources_template" >"$tmp/xr.block"
+	if [ ! -f "$XRESOURCES" ]; then
+		printf '%s: missing\n' "$XRESOURCES"
+		status=1
+	else
+		extract_xresource_block "$XRESOURCES" >"$tmp/xr.current"
+		if [ ! -s "$tmp/xr.current" ]; then
+			printf '%s: obdesk block missing\n' "$XRESOURCES"
+			status=1
+		elif cmp -s "$tmp/xr.current" "$tmp/xr.block"; then
+			printf '%s: obdesk block up to date\n' "$XRESOURCES"
+		else
+			printf '%s: obdesk block is stale (re-run install-snippets.sh)\n' "$XRESOURCES"
+			status=1
+		fi
+		strip_xresource_block "$XRESOURCES" >"$tmp/xr.stripped"
+		warns=$(find_xresources_warnings "$tmp/xr.stripped")
+		if [ -n "$warns" ]; then
+			printf '%s: warnings:\n' "$XRESOURCES"
+			printf '%s\n' "$warns" | sed 's/^/  /'
+			status=1
+		fi
+	fi
 	return "$status"
 }
 
@@ -376,10 +492,12 @@ case "$mode" in
 install)
 	install_cwmrc
 	install_xsession
+	install_xresources
 	;;
 uninstall)
 	uninstall_one "$CWMRC"
 	uninstall_one "$XSESSION"
+	uninstall_one "$XRESOURCES"
 	;;
 check)
 	if check; then

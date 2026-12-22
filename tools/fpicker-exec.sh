@@ -6,7 +6,7 @@
 # cwm splits a bind-key command on whitespace and does not process quotes, so
 # do not write --exec '...' directly in ~/.cwmrc. Use this wrapper instead:
 #
-#   bind-key 4-p "/home/you/dev/obdesk/tools/fpicker-exec.sh mpv"
+#   bind-key 4-p "/path/to/obdesk/tools/fpicker-exec.sh mpv"
 #
 # The command has no %f/%F placeholder, so fpicker appends every chosen path,
 # already shell-quoted.

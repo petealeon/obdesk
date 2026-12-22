@@ -9,7 +9,7 @@
 #
 # Each run appends to ~/obdesk-display-probe.txt. The file stays outside git
 # and is readable from the Linux side at
-# /mnt/openbsd/home/peter/obdesk-display-probe.txt.
+# ~/obdesk-display-probe.txt (on the OpenBSD machine).
 
 out="$HOME/obdesk-display-probe.txt"
 label=${1:-manual}

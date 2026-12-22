@@ -123,7 +123,7 @@ this:
 ```
 [ ! -r "$HOME/.Xresources" ] || xrdb -merge "$HOME/.Xresources"
 mkdir -p "$HOME/.obdesk"
-OBDESK_DIR="/home/you/dev/obdesk"
+OBDESK_DIR="/path/to/obdesk"
 "$OBDESK_DIR/obdeskd" >>"$HOME/.obdesk/obdeskd.log" 2>&1 &
 "$OBDESK_DIR/tools/cycle-wallpaper" restore
 ```
@@ -609,7 +609,7 @@ The raw equivalent commands are:
 ## Display
 
 The same daemon and overlay handle RandR outputs through `xrandr`. `Super+X` or
-`XF86Display` (Fn+F7 on the T480s) opens the display overlay.
+`XF86Display` (often Fn+F7 on ThinkPads) opens the display overlay.
 
 The internal panel is the base display while it is on. Every other output is
 placed `Off`, `Left`, `Right`, `Above`, or `Mirror` relative to the base.

@@ -17,7 +17,7 @@ fi
 
 # Restore the wallpaper picked in obwall at login. Remove any old bare
 # `cycle-wallpaper` line from ~/.xsession or the session will advance past it.
-# On this machine the chooser writes ~/.local/state/cwm_wallpaper, which this
+# The chooser writes ~/.local/state/cwm_wallpaper, which this
 # script reads.
 if [ -x "$OBDESK_DIR/tools/cycle-wallpaper" ]; then
 	"$OBDESK_DIR/tools/cycle-wallpaper" restore
